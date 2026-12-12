@@ -3,7 +3,6 @@ use evdev::{Device, EventSummary, KeyCode};
 use sdl3::keyboard::Keycode as SdlKey;
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::io::AsRawFd;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RemoteInputState {
@@ -132,14 +131,8 @@ impl InputManager {
                 continue;
             }
 
-            // Set non-blocking mode on raw fd
-            let fd = dev.as_raw_fd();
-            unsafe {
-                let flags = libc_fcntl_getfl(fd);
-                if flags >= 0 {
-                    libc_fcntl_setfl(fd, flags | O_NONBLOCK);
-                }
-            }
+            // Set non-blocking mode safely via evdev
+            let _ = dev.set_nonblocking(true);
 
             let path_str = path.to_string_lossy().to_string();
             candidates.push((path_str, format!("{} [{}]", name, phys), dev));
@@ -179,6 +172,17 @@ impl InputManager {
         } else {
             self.split_mode = true;
             self.evdev_status = "NO EVDEV ACCESS -> RUN ./play.sh (OR ADD USER TO 'input' GROUP)".into();
+        }
+    }
+
+    pub fn toggle_split_mode(&mut self) {
+        if !self.evdev_slots.is_empty() {
+            self.split_mode = !self.split_mode;
+            self.evdev_status = if self.split_mode {
+                "SPLIT-KB MODE ACTIVE (F2 TOGGLE)".into()
+            } else {
+                format!("EVDEV MULTI-KB ACTIVE ({} KEYBOARDS)", self.evdev_slots.len())
+            };
         }
     }
 
@@ -374,20 +378,4 @@ mod tests {
         assert_eq!(next[1].move_x, 1.0);
         assert!(!next[1].dispatch_pressed);
     }
-}
-
-const F_GETFL: i32 = 3;
-const F_SETFL: i32 = 4;
-const O_NONBLOCK: i32 = 2048;
-
-unsafe extern "C" {
-    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-}
-
-unsafe fn libc_fcntl_getfl(fd: i32) -> i32 {
-    unsafe { fcntl(fd, F_GETFL) }
-}
-
-unsafe fn libc_fcntl_setfl(fd: i32, flags: i32) -> i32 {
-    unsafe { fcntl(fd, F_SETFL, flags) }
 }

@@ -5,7 +5,11 @@ edition = "2024"
 description = "CHRONAGON — Linux multi-keyboard & phone-companion temporal strategy arena game"
 
 [dependencies]
-sdl3 = { version = "0.23.0", features = ["use-pkg-config", "unsafe_textures"] }
+sdl3 = { version = "0.23.0", features = ["use-pkg-config", "raw-window-handle"] }
+wgpu = "24"
+bytemuck = { version = "1", features = ["derive"] }
+tiny-skia = "0.11"
+pollster = "0.4"
 hecs = "0.11.2"
 evdev = "0.13.2"
 axum = { version = "0.8.9", features = ["ws"] }

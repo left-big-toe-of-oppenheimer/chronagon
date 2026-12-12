@@ -89,17 +89,7 @@ fn main() -> Result<(), String> {
                                 renderer.show_qr_overlay = !renderer.show_qr_overlay;
                             }
                             Keycode::F2 => {
-                                if !input.evdev_slots.is_empty() {
-                                    input.split_mode = !input.split_mode;
-                                    input.evdev_status = if input.split_mode {
-                                        "SPLIT-KB MODE ACTIVE (F2 TOGGLE)".into()
-                                    } else {
-                                        format!(
-                                            "EVDEV MULTI-KB ACTIVE ({} KEYBOARDS)",
-                                            input.evdev_slots.len()
-                                        )
-                                    };
-                                }
+                                input.toggle_split_mode();
                             }
                             Keycode::F3 => {
                                 input.scan_evdev();
@@ -178,11 +168,7 @@ fn main() -> Result<(), String> {
                 // Clear edge-triggered button presses on extra substeps, keep continuous movement
                 let mut hold_only = player_inputs;
                 for pi in &mut hold_only {
-                    pi.link_pressed = false;
-                    pi.dispatch_pressed = false;
-                    pi.cycle_pipe_pressed = false;
-                    pi.cycle_unit_pressed = false;
-                    pi.throw_pressed = false;
+                    pi.clear_edges();
                 }
                 hold_only
             };

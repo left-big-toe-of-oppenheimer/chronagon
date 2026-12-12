@@ -6,44 +6,9 @@ use hecs::{Entity, World};
 use rand::Rng;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NpcRole {
-    Harvester,
-    Courier,
-    IronGolem,
-    PulseSpark,
-    SkyLantern,
-}
-
-impl NpcRole {
-    pub fn from_unit_kind(k: UnitKind) -> Self {
-        match k {
-            UnitKind::Harvester => NpcRole::Harvester,
-            UnitKind::Courier => NpcRole::Courier,
-            UnitKind::IronGolem => NpcRole::IronGolem,
-            UnitKind::PulseSpark => NpcRole::PulseSpark,
-            UnitKind::SkyLantern => NpcRole::SkyLantern,
-        }
-    }
-
-    pub fn to_unit_kind(self) -> UnitKind {
-        match self {
-            NpcRole::Harvester => UnitKind::Harvester,
-            NpcRole::Courier => UnitKind::Courier,
-            NpcRole::IronGolem => UnitKind::IronGolem,
-            NpcRole::PulseSpark => UnitKind::PulseSpark,
-            NpcRole::SkyLantern => UnitKind::SkyLantern,
-        }
-    }
-
-    pub fn base_move_speed(self) -> f32 {
-        match self {
-            NpcRole::Harvester => 58.0,
-            NpcRole::Courier => 95.0,
-            NpcRole::IronGolem => 55.0,
-            NpcRole::PulseSpark => 165.0,
-            NpcRole::SkyLantern => 120.0,
-        }
-    }
+pub enum Faction {
+    Player(usize),
+    Warden,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -62,7 +27,7 @@ pub struct Vel {
 pub struct Owner(pub usize);
 
 #[derive(Debug, Clone, Copy)]
-pub struct Role(pub NpcRole);
+pub struct Role(pub UnitKind);
 
 #[derive(Debug, Clone, Copy)]
 pub struct Carry {
@@ -134,7 +99,7 @@ pub enum EcsEvent {
     },
     PipeArrived {
         owner: usize,
-        role: NpcRole,
+        role: UnitKind,
         to_node: usize,
     },
     LanternDetonated {
@@ -151,7 +116,7 @@ pub enum EcsEvent {
     NodeClaimed {
         owner: usize,
         node_id: usize,
-        role: NpcRole,
+        role: UnitKind,
     },
     RiotSpark {
         x: f32,
@@ -165,7 +130,7 @@ pub struct RenderNpc {
     pub x: f32,
     pub y: f32,
     pub owner: usize,
-    pub role: NpcRole,
+    pub role: UnitKind,
     pub carrying_silk: f32,
     pub rioting: bool,
     pub rallied: bool,
@@ -206,9 +171,11 @@ pub fn spawn_harvester(
         },
         Vel { vx: 0.0, vy: 0.0 },
         Owner(owner),
-        Role(NpcRole::Harvester),
+        Role(UnitKind::Harvester),
         Carry { silk: 0.0, capacity },
-        Health { hp: 30.0 },
+        Health {
+            hp: UnitKind::Harvester.max_hp(),
+        },
         Anim {
             phase: rng.random_range(0.0..std::f32::consts::TAU),
         },
@@ -225,17 +192,12 @@ pub fn spawn_pipe_npc(
     world: &mut World,
     arena: &Arena,
     owner: usize,
-    role: NpcRole,
+    role: UnitKind,
     from_node: usize,
     to_node: usize,
     speed_mult: f32,
 ) -> Entity {
     let from = &arena.nodes[from_node];
-    let max_hp = match role {
-        NpcRole::IronGolem => 90.0,
-        NpcRole::Harvester => 30.0,
-        _ => 40.0,
-    };
     world.spawn((
         Pos {
             x: from.x,
@@ -248,7 +210,7 @@ pub fn spawn_pipe_npc(
             silk: 0.0,
             capacity: 12.0,
         },
-        Health { hp: max_hp },
+        Health { hp: role.max_hp() },
         Anim { phase: 0.0 },
         Task::PipeTransit {
             from_node,
@@ -262,13 +224,12 @@ pub fn spawn_pipe_npc(
 pub fn spawn_march_npc(
     world: &mut World,
     owner: usize,
-    role: NpcRole,
+    role: UnitKind,
     x: f32,
     y: f32,
     tx: f32,
     ty: f32,
 ) -> Entity {
-    let max_hp = if role == NpcRole::IronGolem { 90.0 } else { 40.0 };
     world.spawn((
         Pos { x, y },
         Vel { vx: 0.0, vy: 0.0 },
@@ -278,13 +239,13 @@ pub fn spawn_march_npc(
             silk: 0.0,
             capacity: 12.0,
         },
-        Health { hp: max_hp },
+        Health { hp: role.max_hp() },
         Anim { phase: 0.0 },
         Task::MarchTo {
             tx,
             ty,
             hold_timer: 4.0,
-            return_home: if role == NpcRole::Harvester {
+            return_home: if role == UnitKind::Harvester {
                 Some(owner.min(3))
             } else {
                 None
@@ -305,12 +266,14 @@ pub fn spawn_sky_lantern(
         Pos { x, y },
         Vel { vx: 0.0, vy: 0.0 },
         Owner(owner),
-        Role(NpcRole::SkyLantern),
+        Role(UnitKind::SkyLantern),
         Carry {
             silk: 0.0,
             capacity: 0.0,
         },
-        Health { hp: 20.0 },
+        Health {
+            hp: UnitKind::SkyLantern.max_hp(),
+        },
         Anim { phase: 0.0 },
         Task::LanternFlight { tx, ty },
     ))
@@ -325,12 +288,12 @@ pub fn issue_rally_order(
     radius: f32,
     max_units: usize,
 ) -> usize {
-    let mut candidates: Vec<(Entity, f32, NpcRole)> = Vec::new();
+    let mut candidates: Vec<(Entity, f32, UnitKind)> = Vec::new();
     for (ent, pos, own, role, task) in world.query::<(Entity, &Pos, &Owner, &Role, &Task)>().iter() {
         if own.0 != owner {
             continue;
         }
-        if matches!(role.0, NpcRole::SkyLantern | NpcRole::PulseSpark) {
+        if matches!(role.0, UnitKind::SkyLantern | UnitKind::PulseSpark) {
             continue;
         }
         if matches!(task, Task::PipeTransit { .. } | Task::RiotStrike { .. }) {
@@ -352,7 +315,7 @@ pub fn issue_rally_order(
                 tx: (cx + angle.cos() * spread).clamp(PLAY_MIN_X, PLAY_MAX_X),
                 ty: (cy + angle.sin() * spread).clamp(PLAY_MIN_Y, PLAY_MAX_Y),
                 hold_timer: 5.5,
-                return_home: if role == NpcRole::Harvester {
+                return_home: if role == UnitKind::Harvester {
                     Some(owner.min(3))
                 } else {
                     None
@@ -364,10 +327,10 @@ pub fn issue_rally_order(
     ordered
 }
 
-/// Damage enemy NPCs in an area (e.g. from Explosive Iron Rain, World-Tremor, or Sky-Lanterns)
+/// Damage enemy NPCs in an area (e.g. from Explosive Iron Rain, World-Tremor, Sky-Lanterns, or Warden)
 pub fn damage_enemy_npcs_in_radius(
     world: &mut World,
-    attacker: usize,
+    attacker: Faction,
     cx: f32,
     cy: f32,
     radius: f32,
@@ -375,7 +338,7 @@ pub fn damage_enemy_npcs_in_radius(
 ) -> usize {
     let mut to_despawn = Vec::new();
     for (ent, pos, own, hp) in world.query::<(Entity, &Pos, &Owner, &mut Health)>().iter() {
-        if own.0 == attacker {
+        if matches!(attacker, Faction::Player(pid) if pid == own.0) {
             continue;
         }
         if (pos.x - cx).hypot(pos.y - cy) <= radius {
@@ -398,7 +361,7 @@ pub fn count_npcs_by_owner(world: &World) -> ([usize; 4], [usize; 4]) {
     for (own, role) in world.query::<(&Owner, &Role)>().iter() {
         if own.0 < 4 {
             total[own.0] += 1;
-            if role.0 == NpcRole::Harvester {
+            if role.0 == UnitKind::Harvester {
                 harvesters[own.0] += 1;
             }
         }
@@ -406,8 +369,9 @@ pub fn count_npcs_by_owner(world: &World) -> ([usize; 4], [usize; 4]) {
     (total, harvesters)
 }
 
-pub fn snapshot_render_npcs(world: &World) -> Vec<RenderNpc> {
-    let mut out = Vec::with_capacity(world.len() as usize);
+pub fn snapshot_render_npcs_into(world: &World, out: &mut Vec<RenderNpc>) {
+    out.clear();
+    out.reserve(world.len() as usize);
     for (pos, own, role, carry, anim, task) in
         world.query::<(&Pos, &Owner, &Role, &Carry, &Anim, &Task)>().iter()
     {
@@ -422,6 +386,13 @@ pub fn snapshot_render_npcs(world: &World) -> Vec<RenderNpc> {
             phase: anim.phase,
         });
     }
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn snapshot_render_npcs(world: &World) -> Vec<RenderNpc> {
+    let mut out = Vec::with_capacity(world.len() as usize);
+    snapshot_render_npcs_into(world, &mut out);
     out
 }
 
@@ -432,8 +403,8 @@ pub fn step_ecs_world(
     in_riot: [bool; 4],
     speed_mults: [f32; 4],
     warden_pos: Option<(f32, f32)>,
+    rng: &mut impl Rng,
 ) -> Vec<EcsEvent> {
-    let mut rng = rand::rng();
     let mut events = Vec::new();
     let mut to_despawn: Vec<Entity> = Vec::new();
 
@@ -453,10 +424,10 @@ pub fn step_ecs_world(
         let owner = own.0;
         let player_speed_mult = if owner < 4 { speed_mults[owner] } else { 1.0 };
         anim.phase += dt * (4.5 * player_speed_mult);
-        let speed = role.0.base_move_speed() * player_speed_mult;
+        let speed = role.0.ground_speed() * player_speed_mult;
 
         // Riot transition: if owner is in Civic Riot, Harvesters can go on strike!
-        if owner < 4 && in_riot[owner] && role.0 == NpcRole::Harvester {
+        if owner < 4 && in_riot[owner] && role.0 == UnitKind::Harvester {
             if let Task::AutoHarvest { home_foundry, .. } = *task {
                 if rng.random_bool(0.015) {
                     *task = Task::RiotStrike {
@@ -475,7 +446,7 @@ pub fn step_ecs_world(
                 progress,
                 speed_mult,
             } => {
-                *progress += role.0.to_unit_kind().speed() * *speed_mult * player_speed_mult * dt;
+                *progress += role.0.speed() * *speed_mult * player_speed_mult * dt;
                 let from = &arena.nodes[*from_node];
                 let to = &arena.nodes[*to_node];
                 let t = progress.clamp(0.0, 1.0);
@@ -492,16 +463,16 @@ pub fn step_ecs_world(
                         to_node: *to_node,
                     });
                     // Harvesters & Golems emerging from a pipe stay alive in the arena!
-                    if role.0 == NpcRole::Harvester {
+                    if role.0 == UnitKind::Harvester {
                         let home = owner.min(3);
-                        let target = pick_harvest_target(arena, home, &mut rng);
+                        let target = pick_harvest_target(arena, home, rng);
                         *task = Task::AutoHarvest {
                             home_foundry: home,
                             target_resource: target,
                             returning: false,
                             gather_timer: 0.0,
                         };
-                    } else if role.0 == NpcRole::IronGolem {
+                    } else if role.0 == UnitKind::IronGolem {
                         *task = Task::MarchTo {
                             tx: to.x,
                             ty: to.y,
@@ -561,7 +532,7 @@ pub fn step_ecs_world(
                             carry.silk = 0.0;
                         }
                         *returning = false;
-                        *target_resource = pick_harvest_target(arena, *home_foundry, &mut rng);
+                        *target_resource = pick_harvest_target(arena, *home_foundry, rng);
                     } else {
                         // Calm, steady harvesting of nearby Trees & Stone (speeds up with player_speed_mult!)
                         *gather_timer += dt * player_speed_mult;
@@ -598,7 +569,7 @@ pub fn step_ecs_world(
                 return_home,
             } => {
                 // If Gilded Warden is active and close to an IronGolem, engage it!
-                if role.0 == NpcRole::IronGolem {
+                if role.0 == UnitKind::IronGolem {
                     if let Some((wx, wy)) = warden_pos {
                         let wd = (wx - pos.x).hypot(wy - pos.y);
                         if wd < 220.0 {
@@ -645,14 +616,14 @@ pub fn step_ecs_world(
                     *hold_timer -= dt;
                     if *hold_timer <= 0.0 {
                         if let Some(home) = *return_home {
-                            let target = pick_harvest_target(arena, home, &mut rng);
+                            let target = pick_harvest_target(arena, home, rng);
                             *task = Task::AutoHarvest {
                                 home_foundry: home,
                                 target_resource: target,
                                 returning: carry.silk > 0.1,
                                 gather_timer: 0.0,
                             };
-                        } else if role.0 != NpcRole::IronGolem {
+                        } else if role.0 != UnitKind::IronGolem {
                             to_despawn.push(ent);
                         }
                     }
@@ -672,7 +643,7 @@ pub fn step_ecs_world(
                     events.push(EcsEvent::RiotSpark { x: pos.x, y: pos.y });
                 }
                 if *timer <= 0.0 && (owner >= 4 || !in_riot[owner]) {
-                    let target = pick_harvest_target(arena, *home_foundry, &mut rng);
+                    let target = pick_harvest_target(arena, *home_foundry, rng);
                     *task = Task::AutoHarvest {
                         home_foundry: *home_foundry,
                         target_resource: target,

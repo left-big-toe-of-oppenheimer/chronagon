@@ -6,8 +6,9 @@ use axum::routing::get;
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use qrcode::{Color, QrCode};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::time::{interval, Duration};
+use tokio::sync::watch;
 
 pub const PHONE_PORT: u16 = 8787;
 const PHONE_HTML: &str = include_str!("../web/index.html");
@@ -39,16 +40,16 @@ impl QrMatrix {
 pub struct NetBridge {
     pub local_ip: String,
     pub qr_codes: Vec<QrMatrix>,
-    pub incoming_cmds: Arc<Mutex<Vec<PhoneCommand>>>,
-    pub latest_views: Arc<Mutex<[Option<PhonePlayerView>; 4]>>,
-    pub connected_flags: Arc<Mutex<[bool; 4]>>,
+    incoming_cmds: Arc<Mutex<Vec<PhoneCommand>>>,
+    view_txs: [watch::Sender<Option<String>>; 4],
+    connected_counts: Arc<[AtomicUsize; 4]>,
 }
 
 #[derive(Clone)]
 struct ServerState {
     incoming_cmds: Arc<Mutex<Vec<PhoneCommand>>>,
-    latest_views: Arc<Mutex<[Option<PhonePlayerView>; 4]>>,
-    connected_flags: Arc<Mutex<[bool; 4]>>,
+    view_txs: [watch::Sender<Option<String>>; 4],
+    connected_counts: Arc<[AtomicUsize; 4]>,
 }
 
 impl NetBridge {
@@ -62,14 +63,23 @@ impl NetBridge {
             .collect();
 
         let incoming_cmds = Arc::new(Mutex::new(Vec::new()));
-        let latest_views: Arc<Mutex<[Option<PhonePlayerView>; 4]>> =
-            Arc::new(Mutex::new([None, None, None, None]));
-        let connected_flags = Arc::new(Mutex::new([false; 4]));
+        let view_txs = [
+            watch::channel(None).0,
+            watch::channel(None).0,
+            watch::channel(None).0,
+            watch::channel(None).0,
+        ];
+        let connected_counts = Arc::new([
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+        ]);
 
         let state = ServerState {
             incoming_cmds: Arc::clone(&incoming_cmds),
-            latest_views: Arc::clone(&latest_views),
-            connected_flags: Arc::clone(&connected_flags),
+            view_txs: view_txs.clone(),
+            connected_counts: Arc::clone(&connected_counts),
         };
 
         std::thread::spawn(move || {
@@ -97,8 +107,8 @@ impl NetBridge {
             local_ip,
             qr_codes,
             incoming_cmds,
-            latest_views,
-            connected_flags,
+            view_txs,
+            connected_counts,
         }
     }
 
@@ -111,18 +121,23 @@ impl NetBridge {
     }
 
     pub fn publish_views(&self, views: [PhonePlayerView; 4]) {
-        if let Ok(mut slot) = self.latest_views.lock() {
-            for i in 0..4 {
-                slot[i] = Some(views[i].clone());
+        for (i, view) in views.iter().enumerate() {
+            if self.view_txs[i].receiver_count() == 0 {
+                continue;
+            }
+            if let Ok(json) = serde_json::to_string(view) {
+                let _ = self.view_txs[i].send(Some(json));
             }
         }
     }
 
     pub fn connected_phones(&self) -> [bool; 4] {
-        self.connected_flags
-            .lock()
-            .map(|f| *f)
-            .unwrap_or([false; 4])
+        [
+            self.connected_counts[0].load(Ordering::Relaxed) > 0,
+            self.connected_counts[1].load(Ordering::Relaxed) > 0,
+            self.connected_counts[2].load(Ordering::Relaxed) > 0,
+            self.connected_counts[3].load(Ordering::Relaxed) > 0,
+        ]
     }
 }
 
@@ -136,24 +151,20 @@ async fn ws_handler(
 }
 
 async fn handle_socket(socket: WebSocket, pid: usize, state: ServerState) {
-    if let Ok(mut f) = state.connected_flags.lock() {
-        f[pid] = true;
-    }
+    state.connected_counts[pid].fetch_add(1, Ordering::Relaxed);
 
     let (mut sender, mut receiver) = socket.split();
-    let state_tx = state.clone();
+    let mut rx = state.view_txs[pid].subscribe();
     let send_task = tokio::spawn(async move {
-        let mut tick = interval(Duration::from_millis(160));
-        loop {
-            tick.tick().await;
-            let payload = {
-                state_tx
-                    .latest_views
-                    .lock()
-                    .ok()
-                    .and_then(|v| v[pid].clone())
-                    .and_then(|v| serde_json::to_string(&v).ok())
-            };
+        // Send latest snapshot immediately if already available
+        let initial = rx.borrow_and_update().clone();
+        if let Some(json) = initial {
+            if sender.send(Message::Text(json.into())).await.is_err() {
+                return;
+            }
+        }
+        while rx.changed().await.is_ok() {
+            let payload = rx.borrow_and_update().clone();
             if let Some(json) = payload {
                 if sender.send(Message::Text(json.into())).await.is_err() {
                     break;
@@ -173,16 +184,16 @@ async fn handle_socket(socket: WebSocket, pid: usize, state: ServerState) {
     }
 
     send_task.abort();
-    if let Ok(mut q) = state.incoming_cmds.lock() {
-        q.push(PhoneCommand::KeyState {
-            player_id: pid,
-            up: false,
-            down: false,
-            left: false,
-            right: false,
-        });
-    }
-    if let Ok(mut f) = state.connected_flags.lock() {
-        f[pid] = false;
+    let prev = state.connected_counts[pid].fetch_sub(1, Ordering::Relaxed);
+    if prev == 1 {
+        if let Ok(mut q) = state.incoming_cmds.lock() {
+            q.push(PhoneCommand::KeyState {
+                player_id: pid,
+                up: false,
+                down: false,
+                left: false,
+                right: false,
+            });
+        }
     }
 }

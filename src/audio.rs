@@ -1,9 +1,10 @@
 use crate::sim::AudioCue;
 use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream, AudioStreamWithCallback};
 use sdl3::AudioSubsystem;
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 
 const SAMPLE_RATE: f32 = 44100.0;
+const MAX_CALLBACK_SAMPLES: usize = 4096;
 
 #[derive(Clone, Copy)]
 enum Wave {
@@ -75,137 +76,145 @@ impl AmbientBed {
 }
 
 struct SynthCallback {
-    voices: Arc<Mutex<Vec<Voice>>>,
+    cue_rx: Receiver<AudioCue>,
+    voices: Vec<Voice>,
+    scratch: Vec<f32>,
     ambient: AmbientBed,
 }
 
 impl AudioCallback<f32> for SynthCallback {
     fn callback(&mut self, stream: &mut AudioStream, requested: i32) {
-        let samples = (requested as usize).min(4096);
-        let mut buf = vec![0.0_f32; samples];
-        let dt = 1.0 / SAMPLE_RATE;
-
-        if let Ok(mut voices) = self.voices.lock() {
-            for sample in &mut buf {
-                let mut mix = self.ambient.next_sample(dt);
-                for v in voices.iter_mut() {
-                    if v.delay > 0.0 {
-                        v.delay -= dt;
-                        continue;
-                    }
-                    if v.t >= v.dur {
-                        continue;
-                    }
-                    let u = (v.t / v.dur).clamp(0.0, 1.0);
-                    let freq = v.freq + (v.freq_end - v.freq) * u;
-                    let ph = v.t * freq * std::f32::consts::TAU;
-
-                    let (val, env) = match v.wave {
-                        Wave::Bell => {
-                            let env = (1.0 - u).powf(1.9) * (v.t * 160.0).min(1.0);
-                            let s = ph.sin() * 0.68
-                                + (ph * 2.01).sin() * 0.24 * (1.0 - u)
-                                + (ph * 3.98).sin() * 0.10 * (1.0 - u).powi(2);
-                            (s, env)
-                        }
-                        Wave::Harp => {
-                            let env = (1.0 - u).powf(2.4) * (v.t * 240.0).min(1.0);
-                            let s = ph.sin() * 0.62
-                                + (ph * 2.0).sin() * 0.28 * (1.0 - u).powf(1.5)
-                                + (ph * 3.0).sin() * 0.12 * (1.0 - u).powf(2.5);
-                            (s, env)
-                        }
-                        Wave::Bowl => {
-                            // Singing bowl: gentle bloom + warm beating partials
-                            let attack = (v.t / (v.dur * 0.22).max(0.05)).min(1.0);
-                            let env = attack * (1.0 - u).powf(1.35);
-                            let s = ph.sin() * 0.52
-                                + (ph * 1.003).sin() * 0.34
-                                + (ph * 2.756).sin() * 0.16 * (1.0 - u);
-                            (s, env)
-                        }
-                        Wave::Horn => {
-                            let attack = (v.t * 24.0).min(1.0);
-                            let env = attack * (1.0 - u).powf(1.3);
-                            let s = ph.sin() * 0.50
-                                + (ph * 2.0).sin() * 0.30
-                                + (ph * 3.0).sin() * 0.16
-                                + (ph * 4.0).sin() * 0.06 * (1.0 - u);
-                            (s, env)
-                        }
-                        Wave::Drum => {
-                            // Deep hearth-drum: fast pitch drop + warm low body
-                            let env = (1.0 - u).powf(2.6) * (v.t * 260.0).min(1.0);
-                            let drop_freq = v.freq_end + (v.freq - v.freq_end) * (1.0 - u).powf(3.0);
-                            let dph = v.t * drop_freq * std::f32::consts::TAU;
-                            let s = dph.sin() * 0.85 + (dph * 1.5).sin() * 0.18 * (1.0 - u).powi(2);
-                            (s, env)
-                        }
-                        Wave::Gong => {
-                            // Dissonant bronze gong for riot warning
-                            let env = (1.0 - u).powf(1.5) * (v.t * 140.0).min(1.0);
-                            let s = ph.sin() * 0.42
-                                + (ph * 1.414).sin() * 0.28
-                                + (ph * 1.732).sin() * 0.18 * (1.0 - u * 0.5)
-                                + (ph * 2.38).sin() * 0.14 * (1.0 - u);
-                            (s, env)
-                        }
-                        Wave::Water => {
-                            // Filtered rushing water swell
-                            let attack = (v.t / (v.dur * 0.25).max(0.05)).min(1.0);
-                            let env = attack * (1.0 - u).powf(1.4);
-                            v.rng = v.rng.wrapping_mul(1664525).wrapping_add(1013904223);
-                            let n = ((v.rng >> 16) as f32 / 32768.0) - 1.0;
-                            let alpha = (freq / SAMPLE_RATE * 2.2).clamp(0.008, 0.25);
-                            v.lp += alpha * (n - v.lp);
-                            (v.lp * 2.2, env)
-                        }
-                        Wave::Rumble => {
-                            let env = (1.0 - u).powf(1.7) * (v.t * 120.0).min(1.0);
-                            v.rng = v.rng.wrapping_mul(1664525).wrapping_add(1013904223);
-                            let n = ((v.rng >> 16) as f32 / 32768.0) - 1.0;
-                            (ph.sin() * 0.70 + n * 0.32, env)
-                        }
-                        Wave::Noise => {
-                            let env = (1.0 - u).powf(1.8) * (v.t * 140.0).min(1.0);
-                            v.rng = v.rng.wrapping_mul(1664525).wrapping_add(1013904223);
-                            let n = ((v.rng >> 16) as f32 / 32768.0) - 1.0;
-                            (n * 0.70 + ph.sin() * 0.30, env)
-                        }
-                    };
-                    mix += val * env * v.amp;
-                    v.t += dt;
-                }
-                *sample = (mix * 0.55).clamp(-0.95, 0.95);
-            }
-            voices.retain(|v| v.t < v.dur);
+        let samples = (requested.max(0) as usize).min(MAX_CALLBACK_SAMPLES);
+        while let Ok(cue) = self.cue_rx.try_recv() {
+            enqueue_cue_voices(&mut self.voices, cue);
         }
 
-        let _ = stream.put_data_f32(&buf);
+        let buf = &mut self.scratch[..samples];
+        let dt = 1.0 / SAMPLE_RATE;
+
+        for sample in buf.iter_mut() {
+            let mut mix = self.ambient.next_sample(dt);
+            for v in self.voices.iter_mut() {
+                if v.delay > 0.0 {
+                    v.delay -= dt;
+                    continue;
+                }
+                if v.t >= v.dur {
+                    continue;
+                }
+                let u = (v.t / v.dur).clamp(0.0, 1.0);
+                let freq = v.freq + (v.freq_end - v.freq) * u;
+                let ph = v.t * freq * std::f32::consts::TAU;
+
+                let (val, env) = match v.wave {
+                    Wave::Bell => {
+                        let env = (1.0 - u).powf(1.9) * (v.t * 160.0).min(1.0);
+                        let s = ph.sin() * 0.68
+                            + (ph * 2.01).sin() * 0.24 * (1.0 - u)
+                            + (ph * 3.98).sin() * 0.10 * (1.0 - u).powi(2);
+                        (s, env)
+                    }
+                    Wave::Harp => {
+                        let env = (1.0 - u).powf(2.4) * (v.t * 240.0).min(1.0);
+                        let s = ph.sin() * 0.62
+                            + (ph * 2.0).sin() * 0.28 * (1.0 - u).powf(1.5)
+                            + (ph * 3.0).sin() * 0.12 * (1.0 - u).powf(2.5);
+                        (s, env)
+                    }
+                    Wave::Bowl => {
+                        // Singing bowl: gentle bloom + warm beating partials
+                        let attack = (v.t / (v.dur * 0.22).max(0.05)).min(1.0);
+                        let env = attack * (1.0 - u).powf(1.35);
+                        let s = ph.sin() * 0.52
+                            + (ph * 1.003).sin() * 0.34
+                            + (ph * 2.756).sin() * 0.16 * (1.0 - u);
+                        (s, env)
+                    }
+                    Wave::Horn => {
+                        let attack = (v.t * 24.0).min(1.0);
+                        let env = attack * (1.0 - u).powf(1.3);
+                        let s = ph.sin() * 0.50
+                            + (ph * 2.0).sin() * 0.30
+                            + (ph * 3.0).sin() * 0.16
+                            + (ph * 4.0).sin() * 0.06 * (1.0 - u);
+                        (s, env)
+                    }
+                    Wave::Drum => {
+                        // Deep hearth-drum: fast pitch drop + warm low body
+                        let env = (1.0 - u).powf(2.6) * (v.t * 260.0).min(1.0);
+                        let drop_freq = v.freq_end + (v.freq - v.freq_end) * (1.0 - u).powf(3.0);
+                        let dph = v.t * drop_freq * std::f32::consts::TAU;
+                        let s = dph.sin() * 0.85 + (dph * 1.5).sin() * 0.18 * (1.0 - u).powi(2);
+                        (s, env)
+                    }
+                    Wave::Gong => {
+                        // Dissonant bronze gong for riot warning
+                        let env = (1.0 - u).powf(1.5) * (v.t * 140.0).min(1.0);
+                        let s = ph.sin() * 0.42
+                            + (ph * 1.414).sin() * 0.28
+                            + (ph * 1.732).sin() * 0.18 * (1.0 - u * 0.5)
+                            + (ph * 2.38).sin() * 0.14 * (1.0 - u);
+                        (s, env)
+                    }
+                    Wave::Water => {
+                        // Filtered rushing water swell
+                        let attack = (v.t / (v.dur * 0.25).max(0.05)).min(1.0);
+                        let env = attack * (1.0 - u).powf(1.4);
+                        v.rng = v.rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let n = ((v.rng >> 16) as f32 / 32768.0) - 1.0;
+                        let alpha = (freq / SAMPLE_RATE * 2.2).clamp(0.008, 0.25);
+                        v.lp += alpha * (n - v.lp);
+                        (v.lp * 2.2, env)
+                    }
+                    Wave::Rumble => {
+                        let env = (1.0 - u).powf(1.7) * (v.t * 120.0).min(1.0);
+                        v.rng = v.rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let n = ((v.rng >> 16) as f32 / 32768.0) - 1.0;
+                        (ph.sin() * 0.70 + n * 0.32, env)
+                    }
+                    Wave::Noise => {
+                        let env = (1.0 - u).powf(1.8) * (v.t * 140.0).min(1.0);
+                        v.rng = v.rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let n = ((v.rng >> 16) as f32 / 32768.0) - 1.0;
+                        (n * 0.70 + ph.sin() * 0.30, env)
+                    }
+                };
+                mix += val * env * v.amp;
+                v.t += dt;
+            }
+            *sample = (mix * 0.55).clamp(-0.95, 0.95);
+        }
+        self.voices.retain(|v| v.t < v.dur);
+
+        let _ = stream.put_data_f32(buf);
     }
 }
 
 pub struct AudioEngine {
     _stream: Option<AudioStreamWithCallback<SynthCallback>>,
-    voices: Arc<Mutex<Vec<Voice>>>,
+    cue_tx: Option<SyncSender<AudioCue>>,
 }
 
 impl AudioEngine {
     pub fn new(subsystem: Option<AudioSubsystem>) -> Self {
-        let voices = Arc::new(Mutex::new(Vec::new()));
+        let mut cue_tx = None;
         let stream = subsystem.and_then(|audio| {
+            let (tx, rx) = mpsc::sync_channel(64);
             let spec = AudioSpec {
                 freq: Some(SAMPLE_RATE as i32),
                 channels: Some(1),
                 format: Some(AudioFormat::f32_sys()),
             };
             let cb = SynthCallback {
-                voices: Arc::clone(&voices),
+                cue_rx: rx,
+                voices: Vec::with_capacity(64),
+                scratch: vec![0.0_f32; MAX_CALLBACK_SAMPLES],
                 ambient: AmbientBed::new(),
             };
             match audio.open_playback_stream(&spec, cb) {
                 Ok(s) => {
                     let _ = s.resume();
+                    cue_tx = Some(tx);
                     Some(s)
                 }
                 Err(_) => None,
@@ -213,18 +222,22 @@ impl AudioEngine {
         });
         Self {
             _stream: stream,
-            voices,
+            cue_tx,
         }
     }
 
     pub fn play(&self, cue: AudioCue) {
-        let Ok(mut v) = self.voices.lock() else {
-            return;
-        };
-        if v.len() > 48 {
-            return;
+        if let Some(tx) = &self.cue_tx {
+            let _ = tx.try_send(cue);
         }
-        let mut add_d = |wave, freq, freq_end, amp, dur, delay| {
+    }
+}
+
+fn enqueue_cue_voices(v: &mut Vec<Voice>, cue: AudioCue) {
+    if v.len() > 48 {
+        return;
+    }
+    let mut add_d = |wave, freq, freq_end, amp, dur, delay| {
             v.push(Voice {
                 wave,
                 freq,
@@ -368,5 +381,4 @@ impl AudioEngine {
                 }
             }
         }
-    }
 }

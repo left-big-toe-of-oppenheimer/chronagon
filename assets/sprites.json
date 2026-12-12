@@ -1,6 +1,6 @@
 {
-  "weavers": { "file": "assets/sprites/weavers.png", "frame_w": 256, "frame_h": 256, "frames": 4 },
-  "units": { "file": "assets/sprites/units.png", "frame_w": 128, "frame_h": 128, "cols": 4, "rows": 4 },
-  "structures": { "file": "assets/sprites/structures.png", "frame_w": 256, "frame_h": 256, "cols": 6, "rows": 1 },
-  "warden": { "file": "assets/sprites/warden.png", "frame_w": 256, "frame_h": 256, "frames": 2 }
+  "weavers": { "file": "assets/sprites/weavers.png", "frame_w": 64, "frame_h": 64, "frames": 4 },
+  "units": { "file": "assets/sprites/units.png", "frame_w": 48, "frame_h": 48, "cols": 4, "rows": 4 },
+  "structures": { "file": "assets/sprites/structures.png", "frame_w": 64, "frame_h": 64, "cols": 6, "rows": 1 },
+  "warden": { "file": "assets/sprites/warden.png", "frame_w": 128, "frame_h": 128, "frames": 2 }
 }
