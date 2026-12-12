@@ -30,7 +30,13 @@ A native Linux **Rust + SDL3** single-screen couch/co-op strategic arena game pl
 - Rust toolchain (`rustc` + `cargo`)
 - `SDL3` development library (`libSDL3.so` + `pkg-config` for `sdl3`)
 
-### Compile & Launch
+### Compile & Launch (Recommended for Multi-Keyboard)
+```bash
+# Automatically grants evdev access, pauses keyd if running (and restores it on exit), and launches:
+./play.sh
+```
+
+Or run directly with Cargo:
 ```bash
 # Regenerate default 2D PNG sprite sheets (already included in assets/sprites/)
 cargo run --bin gen_sprites
@@ -40,7 +46,7 @@ cargo run --release --bin chronagon
 ```
 
 ### Enabling True Multi-Keyboard (`evdev`) on Linux
-Linux restricts reading `/dev/input/event*` to the `input` group. To play with 2–4 separate physical USB/Bluetooth keyboards:
+Linux restricts reading `/dev/input/event*` to the `input` group, and keyboard remappers like `keyd` hold an exclusive `EVIOCGRAB` that merges all physical keyboards into one virtual keyboard. Using `./play.sh` handles both automatically (temporarily pausing `keyd` during play and restoring it on exit). For manual setup:
 ```bash
 sudo usermod -aG input "$USER"
 ```

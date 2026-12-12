@@ -2,10 +2,12 @@ use crate::sim::PlayerInput;
 use evdev::{Device, EventSummary, KeyCode};
 use sdl3::keyboard::Keycode as SdlKey;
 use std::collections::HashSet;
+use std::fs;
 use std::os::unix::io::AsRawFd;
 
 pub struct KeyboardSlot {
     pub name: String,
+    pub phys: String,
     pub device: Device,
     pub held: HashSet<KeyCode>,
     pub just_pressed: HashSet<KeyCode>,
@@ -14,9 +16,16 @@ pub struct KeyboardSlot {
 pub struct InputManager {
     pub evdev_slots: Vec<KeyboardSlot>,
     pub split_mode: bool,
+    pub keyd_active: bool,
     pub evdev_status: String,
     sdl_held: HashSet<SdlKey>,
     sdl_just_pressed: HashSet<SdlKey>,
+}
+
+fn detect_keyd_virtual_keyboard() -> bool {
+    fs::read_to_string("/proc/bus/input/devices")
+        .map(|txt| txt.to_ascii_lowercase().contains("keyd virtual keyboard"))
+        .unwrap_or(false)
 }
 
 impl InputManager {
@@ -24,6 +33,7 @@ impl InputManager {
         let mut mgr = Self {
             evdev_slots: Vec::new(),
             split_mode: true,
+            keyd_active: false,
             evdev_status: String::new(),
             sdl_held: HashSet::new(),
             sdl_just_pressed: HashSet::new(),
@@ -34,12 +44,34 @@ impl InputManager {
 
     pub fn scan_evdev(&mut self) {
         self.evdev_slots.clear();
-        let mut found = 0usize;
-        for (_path, dev) in evdev::enumerate() {
+        self.keyd_active = detect_keyd_virtual_keyboard();
+
+        let mut seen_phys: HashSet<String> = HashSet::new();
+        let mut candidates: Vec<(String, String, Device)> = Vec::new();
+
+        for (path, dev) in evdev::enumerate() {
+            let name = dev.name().unwrap_or("Linux Keyboard").to_string();
+            let name_lc = name.to_ascii_lowercase();
+            let phys = dev.physical_path().unwrap_or("").to_string();
+
+            // Skip virtual/remapper keyboards (e.g. keyd, uinput, xtest) which merge physical keyboards!
+            if name_lc.contains("virtual")
+                || name_lc.contains("keyd")
+                || name_lc.contains("consumer control")
+                || name_lc.contains("system control")
+                || phys.is_empty()
+            {
+                continue;
+            }
+
+            // Require a full alpha + WASD + Space + Enter keyboard
             let is_kb = dev
                 .supported_keys()
                 .map(|keys| {
-                    keys.contains(KeyCode::KEY_A)
+                    keys.contains(KeyCode::KEY_W)
+                        && keys.contains(KeyCode::KEY_A)
+                        && keys.contains(KeyCode::KEY_S)
+                        && keys.contains(KeyCode::KEY_D)
                         && keys.contains(KeyCode::KEY_SPACE)
                         && keys.contains(KeyCode::KEY_ENTER)
                 })
@@ -47,6 +79,12 @@ impl InputManager {
             if !is_kb {
                 continue;
             }
+
+            // Deduplicate by physical USB/PS2 port path
+            if !seen_phys.insert(phys.clone()) {
+                continue;
+            }
+
             // Set non-blocking mode on raw fd
             let fd = dev.as_raw_fd();
             unsafe {
@@ -55,28 +93,45 @@ impl InputManager {
                     libc_fcntl_setfl(fd, flags | O_NONBLOCK);
                 }
             }
+
+            let path_str = path.to_string_lossy().to_string();
+            candidates.push((path_str, format!("{} [{}]", name, phys), dev));
+        }
+
+        // Stable ordering by /dev/input/event path so P1/P2 assignment stays consistent
+        candidates.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (_path, _desc, dev) in candidates.into_iter().take(4) {
             let name = dev.name().unwrap_or("Linux Keyboard").to_string();
+            let phys = dev.physical_path().unwrap_or("").to_string();
             self.evdev_slots.push(KeyboardSlot {
                 name,
+                phys,
                 device: dev,
                 held: HashSet::new(),
                 just_pressed: HashSet::new(),
             });
-            found += 1;
-            if found >= 4 {
-                break;
-            }
         }
 
-        if found >= 2 {
+        let found = self.evdev_slots.len();
+        if self.keyd_active && found > 0 {
+            // keyd holds EVIOCGRAB on physical keyboards, blocking raw evdev reads!
+            self.split_mode = true;
+            self.evdev_status =
+                "KEYD IS GRABBING KEYBOARDS! LAUNCH VIA ./play.sh FOR TRUE MULTI-KB".into();
+        } else if self.keyd_active && found == 0 {
+            self.split_mode = true;
+            self.evdev_status =
+                "NO EVDEV ACCESS + KEYD ACTIVE -> RUN ./play.sh FOR TRUE MULTI-KB".into();
+        } else if found >= 2 {
             self.split_mode = false;
-            self.evdev_status = format!("EVDEV MULTI-KB ACTIVE ({} KEYBOARDS)", found);
+            self.evdev_status = format!("EVDEV MULTI-KB ACTIVE ({} PHYSICAL KEYBOARDS)", found);
         } else if found == 1 {
             self.split_mode = true;
-            self.evdev_status = "1 EVDEV KB FOUND -> SPLIT-KB MODE (F2 TOGGLE)".into();
+            self.evdev_status = "1 EVDEV KB FOUND -> SPLIT-KB MODE (F2 TOGGLE, F3 RESCAN)".into();
         } else {
             self.split_mode = true;
-            self.evdev_status = "SPLIT-KB MODE (ADD USER TO 'input' GROUP FOR MULTI-KB)".into();
+            self.evdev_status = "NO EVDEV ACCESS -> RUN ./play.sh (OR ADD USER TO 'input' GROUP)".into();
         }
     }
 
@@ -118,7 +173,7 @@ impl InputManager {
         let mut out = [PlayerInput::default(); 4];
 
         if !self.split_mode && !self.evdev_slots.is_empty() {
-            // True multi-keyboard: each physical keyboard controls its own player!
+            // True multi-keyboard: each physical keyboard controls its own player with WASD/Arrows!
             for (i, slot) in self.evdev_slots.iter().enumerate().take(4) {
                 let mut inp = PlayerInput::default();
                 if slot.held.contains(&KeyCode::KEY_A) || slot.held.contains(&KeyCode::KEY_LEFT) {
@@ -147,7 +202,7 @@ impl InputManager {
             return out;
         }
 
-        // Split-keyboard fallback on 1 keyboard (P1: WASD + Space/R/Q/E/C, P2: Arrows + Enter/Slash/N/M/RShift)
+        // Split-keyboard fallback on 1 keyboard (P1: WASD + Space/R/Q/E/C, P2: Arrows + Enter/./N/M/RShift)
         {
             let p1 = &mut out[0];
             if self.sdl_held.contains(&SdlKey::A) {
@@ -196,7 +251,6 @@ impl InputManager {
     }
 }
 
-// Tiny POSIX fcntl externs so we don't need an extra crate just for O_NONBLOCK
 const F_GETFL: i32 = 3;
 const F_SETFL: i32 = 4;
 const O_NONBLOCK: i32 = 2048;

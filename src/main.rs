@@ -46,6 +46,9 @@ fn main() -> Result<(), String> {
         println!("    Player {} Phone URL: {}", i + 1, qr.url);
     }
     println!("  Input Status: {}", input.evdev_status);
+    for (i, slot) in input.evdev_slots.iter().enumerate() {
+        println!("    Player {} Keyboard: {} ({})", i + 1, slot.name, slot.phys);
+    }
     println!("====================================================");
 
     let mut event_pump = sdl.event_pump().map_err(|e| e.to_string())?;
@@ -97,6 +100,10 @@ fn main() -> Result<(), String> {
                                         )
                                     };
                                 }
+                            }
+                            Keycode::F3 => {
+                                input.scan_evdev();
+                                println!("Rescanned keyboards: {}", input.evdev_status);
                             }
                             Keycode::F11 => {
                                 let is_off = canvas.window().fullscreen_state()
