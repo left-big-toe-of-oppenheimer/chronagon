@@ -467,6 +467,15 @@ impl Renderer {
                         rgba(OCHRE_PATH, 210),
                     );
                 }
+                GreaterEventKind::HighTide => {
+                    self.render_high_tide_fx(canvas, sx, sy, progress_frac);
+                }
+                GreaterEventKind::GoldenGust => {
+                    self.render_golden_gust_fx(canvas, sx, sy, progress_frac);
+                }
+                GreaterEventKind::BelfryOmen => {
+                    self.render_belfry_omen_fx(canvas, sx, sy, progress_frac);
+                }
             }
         }
 
@@ -1072,8 +1081,7 @@ impl Renderer {
         let _ = canvas.fill_rect(FRect::new(0.0, 0.0, ARENA_W, ARENA_H));
     }
 
-    // ── Future Greater Event Solarpunk FX Hooks (ready for coordinator merge) ─
-    #[allow(dead_code)]
+    // ── Greater Event Solarpunk FX ────────────────────────────────────────────
     fn render_high_tide_fx(
         &self,
         canvas: &mut Canvas<Window>,
@@ -1089,7 +1097,6 @@ impl Renderer {
         }
     }
 
-    #[allow(dead_code)]
     fn render_golden_gust_fx(
         &self,
         canvas: &mut Canvas<Window>,
@@ -1107,7 +1114,6 @@ impl Renderer {
         }
     }
 
-    #[allow(dead_code)]
     fn render_belfry_omen_fx(
         &self,
         canvas: &mut Canvas<Window>,
