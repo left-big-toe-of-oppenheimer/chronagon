@@ -32,6 +32,15 @@ pub struct PlayerInput {
     pub throw_pressed: bool,      // C / Shift: throw consumable crafted on phone!
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteAction {
+    Link,
+    Dispatch,
+    CyclePipe,
+    CycleUnit,
+    ThrowConsumable,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum PhoneCommand {
@@ -40,6 +49,19 @@ pub enum PhoneCommand {
     UnleashLanterns { player_id: usize },
     UnleashStarfall { player_id: usize },
     CivicReform { player_id: usize }, // Spend silk to calm riots (+DEM, +GCI)
+    /// Remote Laptop/Browser Keyboard movement state (Wi-Fi / Ethernet / USB-Tether / BT PAN)
+    KeyState {
+        player_id: usize,
+        up: bool,
+        down: bool,
+        left: bool,
+        right: bool,
+    },
+    /// Remote Laptop/Browser Keyboard edge-triggered action
+    KeyAction {
+        player_id: usize,
+        action: RemoteAction,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -443,6 +465,9 @@ impl GameSim {
                 self.spawn_burst(px, py, [120, 240, 185], 20, 120.0);
                 self.add_float_text(px, py - 35.0, "CIVIC REFORM +DEM", [120, 245, 190]);
                 self.audio_queue.push(AudioCue::AbilityUnlocked);
+            }
+            PhoneCommand::KeyState { .. } | PhoneCommand::KeyAction { .. } => {
+                // Routed to InputManager's remote keyboard abstraction layer
             }
         }
     }

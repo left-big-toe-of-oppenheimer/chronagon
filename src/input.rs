@@ -1,9 +1,54 @@
-use crate::sim::PlayerInput;
+use crate::sim::{PlayerInput, RemoteAction};
 use evdev::{Device, EventSummary, KeyCode};
 use sdl3::keyboard::Keycode as SdlKey;
 use std::collections::HashSet;
 use std::fs;
 use std::os::unix::io::AsRawFd;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RemoteInputState {
+    pub up: bool,
+    pub down: bool,
+    pub left: bool,
+    pub right: bool,
+    pub link_pressed: bool,
+    pub dispatch_pressed: bool,
+    pub cycle_pipe_pressed: bool,
+    pub cycle_unit_pressed: bool,
+    pub throw_pressed: bool,
+}
+
+impl RemoteInputState {
+    fn clear_edges(&mut self) {
+        self.link_pressed = false;
+        self.dispatch_pressed = false;
+        self.cycle_pipe_pressed = false;
+        self.cycle_unit_pressed = false;
+        self.throw_pressed = false;
+    }
+
+    fn merge_into(&self, dst: &mut PlayerInput) {
+        if self.left {
+            dst.move_x -= 1.0;
+        }
+        if self.right {
+            dst.move_x += 1.0;
+        }
+        if self.up {
+            dst.move_y -= 1.0;
+        }
+        if self.down {
+            dst.move_y += 1.0;
+        }
+        dst.move_x = dst.move_x.clamp(-1.0, 1.0);
+        dst.move_y = dst.move_y.clamp(-1.0, 1.0);
+        dst.link_pressed |= self.link_pressed;
+        dst.dispatch_pressed |= self.dispatch_pressed;
+        dst.cycle_pipe_pressed |= self.cycle_pipe_pressed;
+        dst.cycle_unit_pressed |= self.cycle_unit_pressed;
+        dst.throw_pressed |= self.throw_pressed;
+    }
+}
 
 pub struct KeyboardSlot {
     pub name: String,
@@ -18,6 +63,7 @@ pub struct InputManager {
     pub split_mode: bool,
     pub keyd_active: bool,
     pub evdev_status: String,
+    pub remote: [RemoteInputState; 4],
     sdl_held: HashSet<SdlKey>,
     sdl_just_pressed: HashSet<SdlKey>,
 }
@@ -35,6 +81,7 @@ impl InputManager {
             split_mode: true,
             keyd_active: false,
             evdev_status: String::new(),
+            remote: [RemoteInputState::default(); 4],
             sdl_held: HashSet::new(),
             sdl_just_pressed: HashSet::new(),
         };
@@ -165,8 +212,41 @@ impl InputManager {
         }
     }
 
+    pub fn apply_remote_key_state(
+        &mut self,
+        player_id: usize,
+        up: bool,
+        down: bool,
+        left: bool,
+        right: bool,
+    ) {
+        if player_id < 4 {
+            self.remote[player_id].up = up;
+            self.remote[player_id].down = down;
+            self.remote[player_id].left = left;
+            self.remote[player_id].right = right;
+        }
+    }
+
+    pub fn apply_remote_action(&mut self, player_id: usize, action: RemoteAction) {
+        if player_id >= 4 {
+            return;
+        }
+        let r = &mut self.remote[player_id];
+        match action {
+            RemoteAction::Link => r.link_pressed = true,
+            RemoteAction::Dispatch => r.dispatch_pressed = true,
+            RemoteAction::CyclePipe => r.cycle_pipe_pressed = true,
+            RemoteAction::CycleUnit => r.cycle_unit_pressed = true,
+            RemoteAction::ThrowConsumable => r.throw_pressed = true,
+        }
+    }
+
     pub fn end_frame(&mut self) {
         self.sdl_just_pressed.clear();
+        for r in &mut self.remote {
+            r.clear_edges();
+        }
     }
 
     pub fn sample_players(&self) -> [PlayerInput; 4] {
@@ -199,55 +279,100 @@ impl InputManager {
                     || slot.just_pressed.contains(&KeyCode::KEY_RIGHTSHIFT);
                 out[i] = inp;
             }
-            return out;
+        } else {
+            // Split-keyboard fallback on 1 keyboard (P1: WASD + Space/R/Q/E/C, P2: Arrows + Enter/./N/M/RShift)
+            {
+                let p1 = &mut out[0];
+                if self.sdl_held.contains(&SdlKey::A) {
+                    p1.move_x -= 1.0;
+                }
+                if self.sdl_held.contains(&SdlKey::D) {
+                    p1.move_x += 1.0;
+                }
+                if self.sdl_held.contains(&SdlKey::W) {
+                    p1.move_y -= 1.0;
+                }
+                if self.sdl_held.contains(&SdlKey::S) {
+                    p1.move_y += 1.0;
+                }
+                p1.link_pressed = self.sdl_just_pressed.contains(&SdlKey::Space);
+                p1.dispatch_pressed =
+                    self.sdl_just_pressed.contains(&SdlKey::R) || self.sdl_just_pressed.contains(&SdlKey::F);
+                p1.cycle_pipe_pressed = self.sdl_just_pressed.contains(&SdlKey::Q);
+                p1.cycle_unit_pressed = self.sdl_just_pressed.contains(&SdlKey::E);
+                p1.throw_pressed = self.sdl_just_pressed.contains(&SdlKey::C);
+            }
+            {
+                let p2 = &mut out[1];
+                if self.sdl_held.contains(&SdlKey::Left) {
+                    p2.move_x -= 1.0;
+                }
+                if self.sdl_held.contains(&SdlKey::Right) {
+                    p2.move_x += 1.0;
+                }
+                if self.sdl_held.contains(&SdlKey::Up) {
+                    p2.move_y -= 1.0;
+                }
+                if self.sdl_held.contains(&SdlKey::Down) {
+                    p2.move_y += 1.0;
+                }
+                p2.link_pressed = self.sdl_just_pressed.contains(&SdlKey::Return);
+                p2.dispatch_pressed =
+                    self.sdl_just_pressed.contains(&SdlKey::Slash) || self.sdl_just_pressed.contains(&SdlKey::Period);
+                p2.cycle_pipe_pressed = self.sdl_just_pressed.contains(&SdlKey::N);
+                p2.cycle_unit_pressed = self.sdl_just_pressed.contains(&SdlKey::M);
+                p2.throw_pressed =
+                    self.sdl_just_pressed.contains(&SdlKey::RShift) || self.sdl_just_pressed.contains(&SdlKey::Comma);
+            }
         }
 
-        // Split-keyboard fallback on 1 keyboard (P1: WASD + Space/R/Q/E/C, P2: Arrows + Enter/./N/M/RShift)
-        {
-            let p1 = &mut out[0];
-            if self.sdl_held.contains(&SdlKey::A) {
-                p1.move_x -= 1.0;
-            }
-            if self.sdl_held.contains(&SdlKey::D) {
-                p1.move_x += 1.0;
-            }
-            if self.sdl_held.contains(&SdlKey::W) {
-                p1.move_y -= 1.0;
-            }
-            if self.sdl_held.contains(&SdlKey::S) {
-                p1.move_y += 1.0;
-            }
-            p1.link_pressed = self.sdl_just_pressed.contains(&SdlKey::Space);
-            p1.dispatch_pressed =
-                self.sdl_just_pressed.contains(&SdlKey::R) || self.sdl_just_pressed.contains(&SdlKey::F);
-            p1.cycle_pipe_pressed = self.sdl_just_pressed.contains(&SdlKey::Q);
-            p1.cycle_unit_pressed = self.sdl_just_pressed.contains(&SdlKey::E);
-            p1.throw_pressed = self.sdl_just_pressed.contains(&SdlKey::C);
-        }
-        {
-            let p2 = &mut out[1];
-            if self.sdl_held.contains(&SdlKey::Left) {
-                p2.move_x -= 1.0;
-            }
-            if self.sdl_held.contains(&SdlKey::Right) {
-                p2.move_x += 1.0;
-            }
-            if self.sdl_held.contains(&SdlKey::Up) {
-                p2.move_y -= 1.0;
-            }
-            if self.sdl_held.contains(&SdlKey::Down) {
-                p2.move_y += 1.0;
-            }
-            p2.link_pressed = self.sdl_just_pressed.contains(&SdlKey::Return);
-            p2.dispatch_pressed =
-                self.sdl_just_pressed.contains(&SdlKey::Slash) || self.sdl_just_pressed.contains(&SdlKey::Period);
-            p2.cycle_pipe_pressed = self.sdl_just_pressed.contains(&SdlKey::N);
-            p2.cycle_unit_pressed = self.sdl_just_pressed.contains(&SdlKey::M);
-            p2.throw_pressed =
-                self.sdl_just_pressed.contains(&SdlKey::RShift) || self.sdl_just_pressed.contains(&SdlKey::Comma);
+        // Merge remote laptop/browser keyboard abstraction layer for all 4 player slots!
+        for i in 0..4 {
+            self.remote[i].merge_into(&mut out[i]);
         }
 
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_remote_laptop_keyboard_independent_from_local() {
+        let mut mgr = InputManager {
+            evdev_slots: Vec::new(),
+            split_mode: true,
+            keyd_active: false,
+            evdev_status: String::new(),
+            remote: [RemoteInputState::default(); 4],
+            sdl_held: HashSet::new(),
+            sdl_just_pressed: HashSet::new(),
+        };
+
+        // Laptop 1 (local SDL) holds W + presses Space for Player 1
+        mgr.on_sdl_key_down(SdlKey::W, false);
+        mgr.on_sdl_key_down(SdlKey::Space, false);
+
+        // Laptop 2 (remote WebSocket over Wi-Fi/USB-Ethernet/BT PAN) holds D + presses Dispatch for Player 2
+        mgr.apply_remote_key_state(1, false, false, false, true);
+        mgr.apply_remote_action(1, RemoteAction::Dispatch);
+
+        let sampled = mgr.sample_players();
+        assert_eq!(sampled[0].move_y, -1.0);
+        assert!(sampled[0].link_pressed);
+        assert!(!sampled[0].dispatch_pressed);
+
+        assert_eq!(sampled[1].move_x, 1.0);
+        assert!(sampled[1].dispatch_pressed);
+        assert!(!sampled[1].link_pressed);
+
+        // End of frame clears edge triggers but keeps held movement
+        mgr.end_frame();
+        let next = mgr.sample_players();
+        assert_eq!(next[1].move_x, 1.0);
+        assert!(!next[1].dispatch_pressed);
     }
 }
 

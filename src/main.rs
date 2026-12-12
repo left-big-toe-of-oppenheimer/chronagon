@@ -10,7 +10,7 @@ use net::{NetBridge, PHONE_PORT};
 use render::Renderer;
 use sdl3::event::Event;
 use sdl3::keyboard::Keycode;
-use sim::{GameSim, MatchPhase};
+use sim::{GameSim, MatchPhase, PhoneCommand};
 use std::time::{Duration, Instant};
 
 fn main() -> Result<(), String> {
@@ -43,7 +43,7 @@ fn main() -> Result<(), String> {
     println!("  CHRONAGON — Linux Multi-Keyboard + Phone Arena");
     println!("  Phone Companion Server: http://{}:{}", net.local_ip, PHONE_PORT);
     for (i, qr) in net.qr_codes.iter().enumerate() {
-        println!("    Player {} Phone URL: {}", i + 1, qr.url);
+        println!("    Player {} Phone / Remote Laptop URL: {}", i + 1, qr.url);
     }
     println!("  Input Status: {}", input.evdev_status);
     for (i, slot) in input.evdev_slots.iter().enumerate() {
@@ -152,7 +152,19 @@ fn main() -> Result<(), String> {
             sim.set_phone_connected(i, connected[i]);
         }
         for cmd in net.drain_commands() {
-            sim.apply_phone_command(cmd);
+            match cmd {
+                PhoneCommand::KeyState {
+                    player_id,
+                    up,
+                    down,
+                    left,
+                    right,
+                } => input.apply_remote_key_state(player_id, up, down, left, right),
+                PhoneCommand::KeyAction { player_id, action } => {
+                    input.apply_remote_action(player_id, action);
+                }
+                other => sim.apply_phone_command(other),
+            }
         }
 
         // Sample player keyboard inputs & step simulation at fixed 60 Hz

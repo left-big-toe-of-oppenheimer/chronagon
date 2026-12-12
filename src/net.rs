@@ -82,6 +82,7 @@ impl NetBridge {
             rt.block_on(async move {
                 let app = Router::new()
                     .route("/", get(|| async { Html(PHONE_HTML) }))
+                    .route("/kb", get(|| async { Html(PHONE_HTML) }))
                     .route("/ws/{pid}", get(ws_handler))
                     .with_state(state);
 
@@ -172,6 +173,15 @@ async fn handle_socket(socket: WebSocket, pid: usize, state: ServerState) {
     }
 
     send_task.abort();
+    if let Ok(mut q) = state.incoming_cmds.lock() {
+        q.push(PhoneCommand::KeyState {
+            player_id: pid,
+            up: false,
+            down: false,
+            left: false,
+            right: false,
+        });
+    }
     if let Ok(mut f) = state.connected_flags.lock() {
         f[pid] = false;
     }

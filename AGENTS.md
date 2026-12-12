@@ -30,9 +30,9 @@ assets/sprites.json        # Sprite sheet manifest
 assets/sprites/*.png       # Generated 2D sprite sheets (weavers, units, structures, warden)
 src/bin/gen_sprites.rs     # Procedural Silksong-style PNG sprite sheet generator
 src/main.rs                # SDL3 init, 60 Hz fixed-timestep loop, lobby/match/gameover routing
-src/input.rs               # Linux evdev multi-keyboard (deduped by physical path, skips virtual/keyd) + split-KB fallback
+src/input.rs               # Unified input layer: Linux evdev multi-KB + split-KB fallback + Remote Laptop/Browser WS keyboard
 src/audio.rs               # Real-time procedural SDL3 AudioCallback<f32> synth
-src/net.rs                 # Embedded Axum HTTP + WebSocket server (:8787) + QR matrix generator
+src/net.rs                 # Embedded Axum HTTP + WebSocket server (:8787, / & /kb) + QR matrix generator + key-release on disconnect
 src/render/mod.rs          # Layered 2D SDL3 renderer (lobby QR cards, arena, pipes, sprites, HUD, overlays)
 src/render/font.rs         # Built-in 5x7 bitmap font renderer (zero external TTF dependency)
 src/sim/mod.rs             # Master GameSim, player actions, riot misfires, phone commands, particles, unit tests

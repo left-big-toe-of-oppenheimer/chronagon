@@ -176,9 +176,9 @@ impl Renderer {
             draw_qr(canvas, qr, x + (card_w - 230.0) * 0.5, y0 + 105.0, 230.0);
 
             let phone_lbl = if p.phone_connected {
-                "PHONE PAIRED!"
+                "PHONE / LAPTOP PAIRED!"
             } else {
-                "SCAN QR FOR ABILITY TREE"
+                "SCAN QR OR OPEN ON 2ND LAPTOP"
             };
             draw_text_centered(
                 canvas,

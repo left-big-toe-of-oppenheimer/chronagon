@@ -45,6 +45,13 @@ cargo run --bin gen_sprites
 cargo run --release --bin chronagon
 ```
 
+### Using a 2nd Laptop as a Keyboard (Over Wi-Fi, Ethernet, USB-Tether, or Bluetooth PAN)
+Do **not** plug a passive USB-A to USB-A cable between two laptops (both ports are USB hosts). Instead, open the host's Player URL in any browser on the 2nd laptop:
+```
+http://<HOST_LAN_IP>:8787/?p=1
+```
+(Replace `p=1` with `p=0..3` for Players 1–4.) **Remote Laptop Keyboard Mode** auto-enables on desktop browsers, giving the 2nd laptop full `WASD` + `Space`/`R`/`Q`/`E`/`C` control over local WebSocket (~1–5 ms latency) alongside the live Ability Tree & Stockpile console — zero install, zero `sudo`, and zero `keyd` conflicts!
+
 ### Enabling True Multi-Keyboard (`evdev`) on Linux
 Linux restricts reading `/dev/input/event*` to the `input` group, and keyboard remappers like `keyd` hold an exclusive `EVIOCGRAB` that merges all physical keyboards into one virtual keyboard. Using `./play.sh` handles both automatically (temporarily pausing `keyd` during play and restoring it on exit). For manual setup:
 ```bash

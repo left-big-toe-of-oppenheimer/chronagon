@@ -112,6 +112,22 @@
     padding: 6px 10px; border-radius: 8px; background: var(--panel2);
     border: 1px solid var(--brass); font-size: 12px; font-weight: 700;
   }
+  .kb-bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 12px; margin-bottom: 10px;
+  }
+  .kb-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .kb-btn {
+    width: auto; padding: 6px 10px; font-size: 11px; border-radius: 8px;
+    background: #2c233c; color: var(--ivory); border: 1px solid var(--border);
+  }
+  .kb-btn.on { background: var(--teal); color: #0b1814; border-color: var(--teal); }
+  .kb-keys { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+  .keycap {
+    padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 700;
+    background: #251e34; border: 1px solid var(--border); color: var(--muted);
+  }
+  .keycap.lit { background: var(--brass); color: #16101e; border-color: #ffe39e; }
   .hidden { display: none; }
 </style>
 </head>
@@ -124,6 +140,27 @@
     <div style="text-align:right">
       <div class="pill" id="silkPill">SILK: 0</div>
       <div style="font-size:11px;color:var(--muted);margin-top:3px" id="scoreLine">INDEX: 0.0</div>
+    </div>
+  </div>
+
+  <div class="kb-bar">
+    <div class="kb-top">
+      <div>
+        <div style="font-size:12px;font-weight:800;color:var(--sky)">REMOTE LAPTOP KEYBOARD</div>
+        <div style="font-size:11px;color:var(--muted)" id="kbHint">Use this laptop's WASD + Space/R/Q/E/C over Wi-Fi / LAN / BT</div>
+      </div>
+      <button class="kb-btn" id="kbToggleBtn" onclick="toggleKbMode()">KB: OFF</button>
+    </div>
+    <div class="kb-keys hidden" id="kbKeysRow">
+      <span class="keycap" id="kcW">W</span>
+      <span class="keycap" id="kcA">A</span>
+      <span class="keycap" id="kcS">S</span>
+      <span class="keycap" id="kcD">D</span>
+      <span class="keycap" id="kcLink">SPACE: LINK</span>
+      <span class="keycap" id="kcDisp">R: DISPATCH</span>
+      <span class="keycap" id="kcPipe">Q: PIPE</span>
+      <span class="keycap" id="kcUnit">E: UNIT</span>
+      <span class="keycap" id="kcThrow">C: THROW</span>
     </div>
   </div>
 
@@ -304,6 +341,99 @@
     }
   }
 
+  // --- Remote Laptop / Browser Keyboard Controller ---
+  const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  let kbEnabled = params.get('kb') === '1' || location.pathname === '/kb' || !isTouch;
+  const held = { up: false, down: false, left: false, right: false };
+
+  function syncKbUi() {
+    const btn = document.getElementById('kbToggleBtn');
+    const row = document.getElementById('kbKeysRow');
+    btn.textContent = kbEnabled ? 'KB: ON (ACTIVE)' : 'KB: OFF';
+    btn.classList.toggle('on', kbEnabled);
+    row.classList.toggle('hidden', !kbEnabled);
+    document.getElementById('kcW').classList.toggle('lit', held.up);
+    document.getElementById('kcA').classList.toggle('lit', held.left);
+    document.getElementById('kcS').classList.toggle('lit', held.down);
+    document.getElementById('kcD').classList.toggle('lit', held.right);
+  }
+
+  function pushKeyState() {
+    sendCmd({
+      type: 'KeyState',
+      player_id: pid,
+      up: held.up,
+      down: held.down,
+      left: held.left,
+      right: held.right,
+    });
+    syncKbUi();
+  }
+
+  function releaseAllKeys() {
+    if (held.up || held.down || held.left || held.right) {
+      held.up = held.down = held.left = held.right = false;
+      pushKeyState();
+    }
+  }
+
+  function toggleKbMode() {
+    kbEnabled = !kbEnabled;
+    if (!kbEnabled) releaseAllKeys();
+    syncKbUi();
+  }
+
+  function flashCap(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add('lit');
+    setTimeout(() => el.classList.remove('lit'), 160);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (!kbEnabled) return;
+    const code = e.code;
+    let moved = false;
+    if (code === 'KeyW' || code === 'ArrowUp') { if (!held.up) { held.up = true; moved = true; } e.preventDefault(); }
+    else if (code === 'KeyS' || code === 'ArrowDown') { if (!held.down) { held.down = true; moved = true; } e.preventDefault(); }
+    else if (code === 'KeyA' || code === 'ArrowLeft') { if (!held.left) { held.left = true; moved = true; } e.preventDefault(); }
+    else if (code === 'KeyD' || code === 'ArrowRight') { if (!held.right) { held.right = true; moved = true; } e.preventDefault(); }
+    if (moved) { pushKeyState(); return; }
+
+    if (e.repeat) return;
+    if (code === 'Space' || code === 'Enter') {
+      e.preventDefault();
+      flashCap('kcLink');
+      sendCmd({ type: 'KeyAction', player_id: pid, action: 'Link' });
+    } else if (code === 'KeyR' || code === 'KeyF') {
+      flashCap('kcDisp');
+      sendCmd({ type: 'KeyAction', player_id: pid, action: 'Dispatch' });
+    } else if (code === 'KeyQ') {
+      flashCap('kcPipe');
+      sendCmd({ type: 'KeyAction', player_id: pid, action: 'CyclePipe' });
+    } else if (code === 'KeyE') {
+      flashCap('kcUnit');
+      sendCmd({ type: 'KeyAction', player_id: pid, action: 'CycleUnit' });
+    } else if (code === 'KeyC' || code === 'ShiftLeft' || code === 'ShiftRight') {
+      flashCap('kcThrow');
+      sendCmd({ type: 'KeyAction', player_id: pid, action: 'ThrowConsumable' });
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (!kbEnabled) return;
+    const code = e.code;
+    let moved = false;
+    if (code === 'KeyW' || code === 'ArrowUp') { if (held.up) { held.up = false; moved = true; } }
+    else if (code === 'KeyS' || code === 'ArrowDown') { if (held.down) { held.down = false; moved = true; } }
+    else if (code === 'KeyA' || code === 'ArrowLeft') { if (held.left) { held.left = false; moved = true; } }
+    else if (code === 'KeyD' || code === 'ArrowRight') { if (held.right) { held.right = false; moved = true; } }
+    if (moved) pushKeyState();
+  });
+
+  window.addEventListener('blur', releaseAllKeys);
+
+  syncKbUi();
   connect();
 </script>
 </body>
