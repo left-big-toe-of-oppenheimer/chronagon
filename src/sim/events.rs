@@ -5,27 +5,42 @@ pub enum GreaterEventKind {
     AbyssalBreach,
     PendulumStall,
     GildedWarden,
+    HighTide,
+    GoldenGust,
+    BelfryOmen,
 }
 
 impl GreaterEventKind {
     pub fn title(self) -> &'static str {
         match self {
-            GreaterEventKind::AbyssalBreach => "GREATER EVENT: THE ABYSSAL BREACH",
-            GreaterEventKind::PendulumStall => "GREATER EVENT: THE PENDULUM STALL",
-            GreaterEventKind::GildedWarden => "GREATER EVENT: THE GILDED WARDEN",
+            GreaterEventKind::AbyssalBreach => "ABYSSAL TIDE",
+            GreaterEventKind::PendulumStall => "THE STILLNESS",
+            GreaterEventKind::GildedWarden => "THE IVORY WARDEN",
+            GreaterEventKind::HighTide => "HIGH TIDE",
+            GreaterEventKind::GoldenGust => "GOLDEN GUST",
+            GreaterEventKind::BelfryOmen => "BELFRY OMEN",
         }
     }
 
     pub fn objective_hint(self) -> &'static str {
         match self {
             GreaterEventKind::AbyssalBreach => {
-                "CO-OP: Pipe Pulse-Sparks into ALL 4 Anchor Pylons before the Breach collapses!"
+                "CO-OP: Pipe Pulse-Sparks into ALL 4 Anchor Pylons to calm the Abyssal Tide!"
             }
             GreaterEventKind::PendulumStall => {
-                "CO-OP: Route 6 units/pulses into the Central Loom to re-wind the Epoch Wheel!"
+                "CO-OP: Route 6 units or pulses into the Central Loom to awaken the Epoch Wheel!"
             }
             GreaterEventKind::GildedWarden => {
-                "CO-OP: Pacify the Gilded Warden with Iron-Golems, Fireworks, or synchronized Pulses!"
+                "CO-OP: Pacify the Ivory Warden with Iron-Golems, Fireworks, or synchronized Pulses!"
+            }
+            GreaterEventKind::HighTide => {
+                "CO-OP: Send 2 Pulse-Sparks to Bridge-Valves to lift the flooded stone bridges!"
+            }
+            GreaterEventKind::GoldenGust => {
+                "CO-OP: Harvest winds speed Couriers 40%! Deliver 6 Couriers for a prosperity boon!"
+            }
+            GreaterEventKind::BelfryOmen => {
+                "CO-OP: Restlessness stirs (-DEM). Harmonize 4 Bell-Shrines to calm the realm!"
             }
         }
     }
@@ -52,6 +67,9 @@ impl GreaterEvent {
             GreaterEventKind::AbyssalBreach => (36.0, 4.0),
             GreaterEventKind::PendulumStall => (32.0, 6.0),
             GreaterEventKind::GildedWarden => (42.0, 100.0),
+            GreaterEventKind::HighTide => (30.0, 2.0),
+            GreaterEventKind::GoldenGust => (30.0, 6.0),
+            GreaterEventKind::BelfryOmen => (34.0, 4.0),
         };
         Self {
             kind,

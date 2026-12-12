@@ -6,17 +6,19 @@ pub mod pipes;
 
 use abilities::{all_abilities, all_consumables, AbilityId, ConsumableKind, PlayerAbilities};
 use arena::{Arena, NodeKind, PLAY_MAX_X, PLAY_MAX_Y, PLAY_MIN_X, PLAY_MIN_Y};
-use civic::{CivicIndexes, ObjectiveKind, PersonalObjective, ASCENSION_WIN_SCORE};
+use civic::{
+    CivicIndexes, ObjectiveKind, PersonalObjective, ASCENSION_WIN_SCORE, CRITICAL_STABILITY_LINE,
+};
 use events::{GreaterEvent, GreaterEventKind};
 use pipes::{ActiveUnit, EpochWheel, PipeMode, TemporalCocoon, TemporalPipe, UnitKind};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 pub const PLAYER_COLORS: [[u8; 3]; 4] = [
-    [232, 68, 92],  // P1: Crimson Silk
-    [244, 198, 76], // P2: Pale Gold
-    [76, 214, 168], // P3: Viridian Glass
-    [108, 162, 248],// P4: Cobalt Ink
+    [202, 88, 21],  // P1: Terracotta Rust (#CA5815)
+    [230, 176, 52], // P2: Sun Gold (#E6B034)
+    [45, 138, 78],  // P3: Living Green (#2D8A4E)
+    [58, 123, 213], // P4: Clean Sky Blue (#3A7BD5)
 ];
 
 pub const PLAYER_NAMES: [&str; 4] = ["CRIMSON", "AURELIA", "VIRIDIAN", "COBALT"];
@@ -64,7 +66,7 @@ pub enum PhoneCommand {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioCue {
     EpochBell(usize),
     PipeLinked,
@@ -75,9 +77,24 @@ pub enum AudioCue {
     Earthquake,
     IronRain,
     RiotMisfire,
+    #[allow(dead_code)]
     GreaterEventStart,
     GreaterEventWin,
     ObjectiveComplete,
+    // Fundamental world event signatures
+    EventAbyssalTide,
+    EventStillness,
+    EventIvoryWarden,
+    EventHighTide,
+    EventGoldenGust,
+    EventBelfryOmen,
+    EventProgressTick,
+    EventFailed,
+    // Edge-triggered realm state alerts
+    RiotStarted,
+    StabilityCritical,
+    PolityCollapsed,
+    AscensionNear,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +136,11 @@ pub struct Player {
     pub abilities: PlayerAbilities,
     pub objective: PersonalObjective,
     pub riot_flash: f32,
+    /// Edge-trigger state trackers for audio-first alerts
+    pub was_in_riot: bool,
+    pub was_low_stability: bool,
+    pub was_collapsed: bool,
+    pub was_near_ascension: bool,
 }
 
 impl Player {
@@ -139,6 +161,10 @@ impl Player {
             abilities: PlayerAbilities::default(),
             objective: PersonalObjective::random(100 + id as u32, rng),
             riot_flash: 0.0,
+            was_in_riot: false,
+            was_low_stability: false,
+            was_collapsed: false,
+            was_near_ascension: false,
         }
     }
 }
@@ -218,7 +244,7 @@ impl GameSim {
             cocoons: Vec::new(),
             units: Vec::new(),
             greater_event: None,
-            next_event_timer: 28.0,
+            next_event_timer: 18.0,
             event_cycle_idx: 0,
             particles: Vec::new(),
             floating_texts: Vec::new(),
@@ -334,7 +360,6 @@ impl GameSim {
                 if def.visibility == abilities::AbilityVisibility::VisualImmediate {
                     let (px, py) = (self.players[player_id].x, self.players[player_id].y);
                     self.spawn_burst(px, py, [255, 220, 120], 24, 150.0);
-                    self.add_float_text(px, py - 35.0, format!("UPGRADE: {}", def.name), [255, 225, 130]);
                     self.audio_queue.push(AudioCue::AbilityUnlocked);
                 }
                 // Note: HiddenStealth & HiddenStockpile deliberately show NO reveal on the main screen!
@@ -410,12 +435,6 @@ impl GameSim {
                 }
                 self.players[player_id].civic.good_realm -= stacks as f32 * 2.5;
                 self.spawn_burst(px, py, [255, 165, 70], 35, 220.0);
-                self.add_float_text(
-                    px,
-                    py - 45.0,
-                    format!("SKY-LANTERN SALVO x{}!", stacks),
-                    [255, 190, 90],
-                );
                 self.audio_queue.push(AudioCue::FireworkBurst);
             }
             PhoneCommand::UnleashStarfall { player_id } => {
@@ -448,7 +467,6 @@ impl GameSim {
                 }
                 self.screen_shake = self.screen_shake.max(10.0);
                 self.spawn_burst(px, py, [150, 225, 255], 45, 280.0);
-                self.add_float_text(px, py - 45.0, format!("STARFALL CHOIR x{}!", stacks), [160, 235, 255]);
                 self.audio_queue.push(AudioCue::FireworkBurst);
             }
             PhoneCommand::CivicReform { player_id } => {
@@ -463,7 +481,6 @@ impl GameSim {
                 self.players[player_id].civic.good_realm += 6.0;
                 let (px, py) = (self.players[player_id].x, self.players[player_id].y);
                 self.spawn_burst(px, py, [120, 240, 185], 20, 120.0);
-                self.add_float_text(px, py - 35.0, "CIVIC REFORM +DEM", [120, 245, 190]);
                 self.audio_queue.push(AudioCue::AbilityUnlocked);
             }
             PhoneCommand::KeyState { .. } | PhoneCommand::KeyAction { .. } => {
@@ -624,8 +641,42 @@ impl GameSim {
         p.riot_flash = (p.riot_flash - dt * 2.0).max(0.0);
         p.stun_timer = (p.stun_timer - dt).max(0.0);
 
+        // Edge-triggered audio-first state alerts
+        let now_in_riot = p.civic.in_riot;
+        let now_low_stability = p.civic.stability < CRITICAL_STABILITY_LINE && !p.civic.collapsed;
+        let now_collapsed = p.civic.collapsed;
+        let now_near_ascension =
+            !p.civic.collapsed && p.civic.composite_score() >= ASCENSION_WIN_SCORE - 10.0;
+
+        let riot_edge = !p.was_in_riot && now_in_riot;
+        let low_stb_edge = !p.was_low_stability && now_low_stability;
+        let collapsed_edge = !p.was_collapsed && now_collapsed;
+        let ascension_edge = !p.was_near_ascension && now_near_ascension;
+
+        p.was_in_riot = now_in_riot;
+        p.was_low_stability = now_low_stability;
+        p.was_collapsed = now_collapsed;
+        p.was_near_ascension = now_near_ascension;
+
         // Emit riot sparks visually when Democracy < 25!
-        let (px, py, in_riot, stunned) = (p.x, p.y, p.civic.in_riot, p.stun_timer > 0.0);
+        let (px, py, in_riot, stunned, collapsed) =
+            (p.x, p.y, p.civic.in_riot, p.stun_timer > 0.0, p.civic.collapsed);
+
+        if riot_edge {
+            self.audio_queue.push(AudioCue::RiotStarted);
+        }
+        if low_stb_edge {
+            self.audio_queue.push(AudioCue::StabilityCritical);
+        }
+        if collapsed_edge {
+            self.audio_queue.push(AudioCue::PolityCollapsed);
+        }
+        if ascension_edge {
+            self.audio_queue.push(AudioCue::AscensionNear);
+        }
+        if collapsed {
+            return;
+        }
         if in_riot && rng.random_bool(0.14) {
             self.spawn_burst(px, py - 12.0, [255, 65, 75], 2, 75.0);
         }
@@ -784,7 +835,6 @@ impl GameSim {
         self.arena.nodes[from_node].pulse_glow = 1.0;
         self.arena.nodes[to_node].pulse_glow = 1.0;
         self.spawn_burst(nx, ny, PLAYER_COLORS[owner], 16, 120.0);
-        self.add_float_text(nx, ny - 30.0, format!("PIPE {}", mode.label()), PLAYER_COLORS[owner]);
         self.audio_queue.push(AudioCue::PipeLinked);
 
         if mode != PipeMode::Live {
@@ -1003,7 +1053,17 @@ impl GameSim {
                     keep.push(u);
                 }
             } else {
-                u.progress += u.kind.speed() * u.speed_mult * dt;
+                let gust_mult = if u.kind == UnitKind::Courier
+                    && matches!(
+                        &self.greater_event,
+                        Some(ev) if ev.kind == GreaterEventKind::GoldenGust
+                    )
+                {
+                    1.4
+                } else {
+                    1.0
+                };
+                u.progress += u.kind.speed() * u.speed_mult * gust_mult * dt;
                 let from = &self.arena.nodes[u.from_node];
                 let to = &self.arena.nodes[u.to_node];
                 let t = u.progress.clamp(0.0, 1.0);
@@ -1058,6 +1118,8 @@ impl GameSim {
         let (nx, ny) = (self.arena.nodes[node_id].x, self.arena.nodes[node_id].y);
         self.arena.nodes[node_id].pulse_glow = 1.0;
 
+        let mut event_ticked = false;
+
         match u.kind {
             UnitKind::Courier => {
                 self.players[u.owner].silk += 10.0;
@@ -1067,11 +1129,21 @@ impl GameSim {
                     self.players[u.owner].civic.democracy += 1.5;
                     self.advance_objective(u.owner, ObjectiveKind::DeliverCouriers);
                 }
-                if node_kind == NodeKind::CentralLoom {
-                    if let Some(ev) = &mut self.greater_event {
-                        if ev.kind == GreaterEventKind::PendulumStall {
+                if let Some(ev) = &mut self.greater_event {
+                    match ev.kind {
+                        GreaterEventKind::PendulumStall if node_kind == NodeKind::CentralLoom => {
                             ev.add_contribution(u.owner, 1.0);
+                            event_ticked = true;
                         }
+                        GreaterEventKind::GoldenGust => {
+                            ev.add_contribution(u.owner, 1.0);
+                            event_ticked = true;
+                        }
+                        GreaterEventKind::BelfryOmen if node_kind == NodeKind::BellShrine => {
+                            ev.add_contribution(u.owner, 1.0);
+                            event_ticked = true;
+                        }
+                        _ => {}
                     }
                 }
                 self.spawn_burst(nx, ny, PLAYER_COLORS[u.owner], 10, 95.0);
@@ -1084,31 +1156,39 @@ impl GameSim {
                     match ev.kind {
                         GreaterEventKind::PendulumStall if node_kind == NodeKind::CentralLoom => {
                             ev.add_contribution(u.owner, 2.0);
+                            event_ticked = true;
                         }
                         GreaterEventKind::GildedWarden => {
                             ev.add_contribution(u.owner, 15.0);
+                            event_ticked = true;
+                        }
+                        GreaterEventKind::BelfryOmen if node_kind == NodeKind::BellShrine => {
+                            ev.add_contribution(u.owner, 1.0);
+                            event_ticked = true;
                         }
                         _ => {}
                     }
                 }
-                self.spawn_burst(nx, ny, [240, 190, 90], 14, 115.0);
+                self.spawn_burst(nx, ny, [230, 176, 52], 14, 115.0);
             }
             UnitKind::PulseSpark => {
                 match node_kind {
                     NodeKind::BridgeValve => {
                         if let Some(b_idx) = linked_mech {
                             self.arena.bridges[b_idx].raised = !self.arena.bridges[b_idx].raised;
-                            let state = if self.arena.bridges[b_idx].raised { "BRIDGE RAISED" } else { "BRIDGE LOWERED" };
-                            self.add_float_text(nx, ny - 28.0, state, [120, 225, 255]);
                             self.audio_queue.push(AudioCue::MechanismShift);
                             self.advance_objective(u.owner, ObjectiveKind::ToggleMechanisms);
+                        }
+                        if let Some(ev) = &mut self.greater_event {
+                            if ev.kind == GreaterEventKind::HighTide {
+                                ev.add_contribution(u.owner, 1.0);
+                                event_ticked = true;
+                            }
                         }
                     }
                     NodeKind::GateLock => {
                         if let Some(g_idx) = linked_mech {
                             self.arena.gates[g_idx].open = !self.arena.gates[g_idx].open;
-                            let state = if self.arena.gates[g_idx].open { "GATE OPENED" } else { "GATE SEALED" };
-                            self.add_float_text(nx, ny - 28.0, state, [255, 130, 145]);
                             self.audio_queue.push(AudioCue::MechanismShift);
                             self.advance_objective(u.owner, ObjectiveKind::ToggleMechanisms);
                         }
@@ -1118,7 +1198,7 @@ impl GameSim {
                         if let Some(ev) = &mut self.greater_event {
                             if ev.kind == GreaterEventKind::AbyssalBreach {
                                 ev.add_contribution(u.owner, 1.0);
-                                self.add_float_text(nx, ny - 28.0, "PYLON ANCHORED!", [190, 145, 255]);
+                                event_ticked = true;
                             }
                         }
                     }
@@ -1126,8 +1206,19 @@ impl GameSim {
                         if let Some(ev) = &mut self.greater_event {
                             if ev.kind == GreaterEventKind::PendulumStall {
                                 ev.add_contribution(u.owner, 1.0);
+                                event_ticked = true;
                             } else if ev.kind == GreaterEventKind::GildedWarden {
                                 ev.add_contribution(u.owner, 10.0);
+                                event_ticked = true;
+                            }
+                        }
+                    }
+                    NodeKind::BellShrine => {
+                        self.players[u.owner].civic.good_realm += 1.2;
+                        if let Some(ev) = &mut self.greater_event {
+                            if ev.kind == GreaterEventKind::BelfryOmen {
+                                ev.add_contribution(u.owner, 1.0);
+                                event_ticked = true;
                             }
                         }
                     }
@@ -1138,6 +1229,10 @@ impl GameSim {
                 self.spawn_burst(nx, ny, [130, 230, 255], 16, 130.0);
             }
             UnitKind::SkyLantern => {}
+        }
+
+        if event_ticked {
+            self.audio_queue.push(AudioCue::EventProgressTick);
         }
     }
 
@@ -1160,51 +1255,83 @@ impl GameSim {
             p.objective = PersonalObjective::random(next_id, &mut rng);
 
             self.spawn_burst(px, py, [255, 235, 130], 24, 160.0);
-            self.add_float_text(px, py - 42.0, format!("OBJECTIVE: {}", obj.title), [255, 240, 150]);
             self.audio_queue.push(AudioCue::ObjectiveComplete);
         }
     }
 
     fn update_greater_events(&mut self, dt: f32) {
+        let mut rng = rand::rng();
         if let Some(mut ev) = self.greater_event.take() {
             ev.time_left -= dt;
 
-            // Animate Gilded Warden patrolling around the Central Loom
-            if ev.kind == GreaterEventKind::GildedWarden {
-                ev.warden_angle += dt * 0.72;
-                ev.warden_x = 960.0 + ev.warden_angle.cos() * 240.0;
-                ev.warden_y = 550.0 + (ev.warden_angle * 1.5).sin() * 140.0;
-                // Players standing too close take stability pressure
-                for p in &mut self.players {
-                    if p.active && !p.civic.collapsed && (p.x - ev.warden_x).hypot(p.y - ev.warden_y) < 95.0 {
-                        let dmg = if p.abilities.has(AbilityId::IronBastion) { 3.0 } else { 5.5 };
-                        p.civic.stability -= dmg * dt;
+            // Active world-event continuous effects
+            match ev.kind {
+                GreaterEventKind::GildedWarden => {
+                    ev.warden_angle += dt * 0.72;
+                    ev.warden_x = 960.0 + ev.warden_angle.cos() * 240.0;
+                    ev.warden_y = 550.0 + (ev.warden_angle * 1.5).sin() * 140.0;
+                    for p in &mut self.players {
+                        if p.active
+                            && !p.civic.collapsed
+                            && (p.x - ev.warden_x).hypot(p.y - ev.warden_y) < 95.0
+                        {
+                            let dmg = if p.abilities.has(AbilityId::IronBastion) { 3.0 } else { 5.5 };
+                            p.civic.stability -= dmg * dt;
+                        }
                     }
                 }
+                GreaterEventKind::BelfryOmen => {
+                    // Solemn civic omen gently drifts DEM down (-1.2/s)
+                    for p in &mut self.players {
+                        if p.active && !p.civic.collapsed {
+                            p.civic.democracy = (p.civic.democracy - 1.2 * dt).max(0.0);
+                        }
+                    }
+                }
+                _ => {}
             }
 
             if ev.is_complete() {
-                // Cooperative Victory! Everyone gets GCI + Stability; top contributor gets bonus HDI
+                // Cooperative Victory! Everyone gets shared boons; top contributor gets bonus HDI
                 let top_player = (0..4)
                     .max_by(|&a, &b| ev.contributions[a].total_cmp(&ev.contributions[b]))
                     .unwrap_or(0);
+                if ev.kind == GreaterEventKind::HighTide {
+                    for b in &mut self.arena.bridges {
+                        b.raised = true;
+                    }
+                }
                 for p in &mut self.players {
                     if p.active && !p.civic.collapsed {
                         p.civic.good_realm += 12.0;
                         p.civic.stability += 10.0;
                         p.civic.democracy += 6.0;
                         p.silk += 25.0;
+                        match ev.kind {
+                            GreaterEventKind::HighTide => {
+                                p.civic.stability += 4.0;
+                                p.civic.good_realm += 4.0;
+                            }
+                            GreaterEventKind::GoldenGust => {
+                                p.civic.hdi += 6.0;
+                                p.silk += 15.0;
+                            }
+                            GreaterEventKind::BelfryOmen => {
+                                p.civic.democracy += 8.0;
+                                p.civic.stability += 4.0;
+                            }
+                            _ => {}
+                        }
                         if p.id == top_player && ev.contributions[p.id] > 0.0 {
                             p.civic.hdi += 8.0;
                         }
                     }
                 }
                 self.spawn_burst(960.0, 550.0, [255, 230, 130], 60, 320.0);
-                self.add_float_text(960.0, 460.0, "GREATER EVENT RESOLVED! +GCI +STB", [140, 255, 195]);
                 self.audio_queue.push(AudioCue::GreaterEventWin);
-                self.next_event_timer = 36.0;
+                self.next_event_timer = rng.random_range(20.0..24.0);
             } else if ev.time_left <= 0.0 {
-                // Cooperative Failure! Everyone suffers corruption
+                // Cooperative Failure! Everyone suffers unrest/corruption
                 for p in &mut self.players {
                     if p.active && !p.civic.collapsed {
                         let dmg = if p.abilities.has(AbilityId::IronBastion) { 8.0 } else { 14.0 };
@@ -1213,28 +1340,47 @@ impl GameSim {
                         p.civic.democracy -= 6.0;
                     }
                 }
-                self.screen_shake = 16.0;
-                self.spawn_burst(960.0, 550.0, [215, 60, 95], 55, 300.0);
-                self.add_float_text(960.0, 460.0, "EVENT FAILED! ARENA CORRUPTED", [255, 85, 105]);
-                self.audio_queue.push(AudioCue::Earthquake);
-                self.next_event_timer = 34.0;
+                self.screen_shake = 14.0;
+                self.spawn_burst(960.0, 550.0, [202, 88, 21], 55, 300.0);
+                self.audio_queue.push(AudioCue::EventFailed);
+                self.next_event_timer = rng.random_range(20.0..24.0);
             } else {
                 self.greater_event = Some(ev);
             }
         } else {
             self.next_event_timer -= dt;
             if self.next_event_timer <= 0.0 {
-                let kind = match self.event_cycle_idx % 3 {
+                let kind = match self.event_cycle_idx % 6 {
                     0 => GreaterEventKind::AbyssalBreach,
-                    1 => GreaterEventKind::PendulumStall,
+                    1 => GreaterEventKind::HighTide,
+                    2 => GreaterEventKind::GoldenGust,
+                    3 => GreaterEventKind::PendulumStall,
+                    4 => GreaterEventKind::BelfryOmen,
                     _ => GreaterEventKind::GildedWarden,
                 };
                 self.event_cycle_idx += 1;
-                self.greater_event = Some(GreaterEvent::new(kind));
-                self.screen_shake = 10.0;
-                self.audio_queue.push(AudioCue::GreaterEventStart);
+                self.start_greater_event(kind);
             }
         }
+    }
+
+    pub fn start_greater_event(&mut self, kind: GreaterEventKind) {
+        if kind == GreaterEventKind::HighTide {
+            for b in &mut self.arena.bridges {
+                b.raised = false;
+            }
+        }
+        self.greater_event = Some(GreaterEvent::new(kind));
+        self.screen_shake = 8.0;
+        let cue = match kind {
+            GreaterEventKind::AbyssalBreach => AudioCue::EventAbyssalTide,
+            GreaterEventKind::PendulumStall => AudioCue::EventStillness,
+            GreaterEventKind::GildedWarden => AudioCue::EventIvoryWarden,
+            GreaterEventKind::HighTide => AudioCue::EventHighTide,
+            GreaterEventKind::GoldenGust => AudioCue::EventGoldenGust,
+            GreaterEventKind::BelfryOmen => AudioCue::EventBelfryOmen,
+        };
+        self.audio_queue.push(cue);
     }
 
     fn check_match_end(&mut self) {
@@ -1396,6 +1542,174 @@ mod tests {
         sim.step(1.0 / 60.0, &idle);
         assert!(sim.greater_event.is_none());
         assert!(sim.players[1].civic.good_realm > before_gci_p2 + 10.0);
+    }
+
+    #[test]
+    fn test_high_tide_event_bridges_and_resolution() {
+        let mut sim = GameSim::new();
+        sim.start_match();
+        sim.audio_queue.clear();
+
+        // Start HighTide -> both stone bridges submerge and EventHighTide cue fires
+        sim.start_greater_event(GreaterEventKind::HighTide);
+        assert!(sim.arena.bridges.iter().all(|b| !b.raised));
+        assert!(sim.audio_queue.contains(&AudioCue::EventHighTide));
+
+        // Link Live pipes from Foundry 0 -> Bridge-Valve 8 (and Foundry 1 -> Bridge-Valve 9)
+        sim.players[0].selected_pipe_mode = PipeMode::Live;
+        sim.players[0].selected_unit = UnitKind::PulseSpark;
+        sim.players[0].silk = 100.0;
+        sim.create_or_update_pipe(0, 0, 8);
+        sim.create_or_update_pipe(0, 0, 9);
+
+        let before_stb = sim.players[0].civic.stability;
+        let before_gci = sim.players[0].civic.good_realm;
+        sim.audio_queue.clear();
+
+        // Dispatch sends 2 Pulse-Sparks (one to each Bridge-Valve)
+        sim.dispatch_from_node(0, 0);
+        let idle = [PlayerInput::default(); 4];
+        for _ in 0..240 {
+            sim.step(1.0 / 60.0, &idle);
+        }
+
+        assert!(sim.greater_event.is_none());
+        assert!(sim.arena.bridges.iter().all(|b| b.raised));
+        assert!(sim.audio_queue.contains(&AudioCue::EventProgressTick));
+        assert!(sim.audio_queue.contains(&AudioCue::GreaterEventWin));
+        assert!(sim.players[0].civic.stability > before_stb + 10.0);
+        assert!(sim.players[0].civic.good_realm > before_gci + 12.0);
+    }
+
+    #[test]
+    fn test_golden_gust_speed_boost_and_completion() {
+        let mut sim = GameSim::new();
+        sim.start_match();
+        sim.audio_queue.clear();
+
+        // Compare single-step courier progress without vs with GoldenGust
+        sim.players[0].selected_pipe_mode = PipeMode::Live;
+        sim.players[0].selected_unit = UnitKind::Courier;
+        sim.players[0].silk = 200.0;
+        sim.create_or_update_pipe(0, 0, 4); // Foundry 0 -> BellShrine 4
+        sim.dispatch_from_node(0, 0);
+
+        let idle = [PlayerInput::default(); 4];
+        sim.step(0.1, &idle);
+        let normal_prog = sim.units[0].progress;
+
+        sim.start_greater_event(GreaterEventKind::GoldenGust);
+        assert!(sim.audio_queue.contains(&AudioCue::EventGoldenGust));
+        sim.step(0.1, &idle);
+        let gust_delta = sim.units[0].progress - normal_prog;
+        assert!(
+            (gust_delta / normal_prog - 1.4).abs() < 0.02,
+            "Expected 1.4x courier speed during GoldenGust, got ratio {}",
+            gust_delta / normal_prog
+        );
+
+        // Dispatch 5 more couriers (6 total) to complete GoldenGust
+        let before_hdi = sim.players[1].civic.hdi;
+        for _ in 0..5 {
+            sim.dispatch_from_node(0, 0);
+        }
+        for _ in 0..240 {
+            sim.step(1.0 / 60.0, &idle);
+        }
+        assert!(sim.greater_event.is_none());
+        assert!(sim.audio_queue.contains(&AudioCue::GreaterEventWin));
+        assert!(sim.players[1].civic.hdi >= before_hdi + 6.0);
+    }
+
+    #[test]
+    fn test_belfry_omen_dem_drain_and_shrine_harmony() {
+        let mut sim = GameSim::new();
+        sim.start_match();
+        sim.audio_queue.clear();
+
+        sim.start_greater_event(GreaterEventKind::BelfryOmen);
+        assert!(sim.audio_queue.contains(&AudioCue::EventBelfryOmen));
+
+        let dem_before = sim.players[0].civic.democracy;
+        let idle = [PlayerInput::default(); 4];
+        sim.step(1.0, &idle);
+        assert!(
+            sim.players[0].civic.democracy < dem_before - 1.0,
+            "Expected BelfryOmen to gently drain DEM"
+        );
+
+        // Send 4 units to BellShrine (node 4) to harmonize and resolve BelfryOmen
+        sim.players[0].selected_pipe_mode = PipeMode::Live;
+        sim.players[0].selected_unit = UnitKind::PulseSpark;
+        sim.players[0].silk = 200.0;
+        sim.create_or_update_pipe(0, 0, 4);
+        for _ in 0..4 {
+            sim.dispatch_from_node(0, 0);
+        }
+        let dem_mid = sim.players[1].civic.democracy;
+        for _ in 0..240 {
+            sim.step(1.0 / 60.0, &idle);
+        }
+        assert!(sim.greater_event.is_none());
+        assert!(sim.audio_queue.contains(&AudioCue::EventProgressTick));
+        assert!(sim.audio_queue.contains(&AudioCue::GreaterEventWin));
+        assert!(sim.players[1].civic.democracy > dem_mid + 8.0);
+    }
+
+    #[test]
+    fn test_edge_triggered_audio_state_alerts() {
+        let mut sim = GameSim::new();
+        sim.start_match();
+        sim.audio_queue.clear();
+        let idle = [PlayerInput::default(); 4];
+
+        // 1. RiotStarted edge trigger (fires once, not repeatedly)
+        sim.players[0].civic.democracy = 20.0;
+        sim.step(1.0 / 60.0, &idle);
+        assert_eq!(
+            sim.audio_queue.iter().filter(|&&c| c == AudioCue::RiotStarted).count(),
+            1
+        );
+        sim.audio_queue.clear();
+        sim.step(1.0 / 60.0, &idle);
+        assert_eq!(
+            sim.audio_queue.iter().filter(|&&c| c == AudioCue::RiotStarted).count(),
+            0
+        );
+
+        // 2. StabilityCritical edge trigger (fires once below CRITICAL_STABILITY_LINE)
+        sim.players[0].civic.stability = 12.0;
+        sim.step(1.0 / 60.0, &idle);
+        assert_eq!(
+            sim.audio_queue.iter().filter(|&&c| c == AudioCue::StabilityCritical).count(),
+            1
+        );
+        sim.audio_queue.clear();
+        sim.step(1.0 / 60.0, &idle);
+        assert_eq!(
+            sim.audio_queue.iter().filter(|&&c| c == AudioCue::StabilityCritical).count(),
+            0
+        );
+
+        // 3. AscensionNear edge trigger on P2
+        sim.players[1].civic.democracy = 82.0;
+        sim.players[1].civic.hdi = 82.0;
+        sim.players[1].civic.good_realm = 82.0;
+        sim.players[1].civic.stability = 82.0;
+        sim.step(1.0 / 60.0, &idle);
+        assert_eq!(
+            sim.audio_queue.iter().filter(|&&c| c == AudioCue::AscensionNear).count(),
+            1
+        );
+
+        // 4. PolityCollapsed edge trigger when stability hits 0
+        sim.audio_queue.clear();
+        sim.players[0].civic.stability = 0.0;
+        sim.step(1.0 / 60.0, &idle);
+        assert_eq!(
+            sim.audio_queue.iter().filter(|&&c| c == AudioCue::PolityCollapsed).count(),
+            1
+        );
     }
 }
 

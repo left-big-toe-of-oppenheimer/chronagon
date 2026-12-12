@@ -373,7 +373,10 @@ impl Renderer {
                 GreaterEventKind::PendulumStall => {
                     draw_ring(canvas, 960.0 + sx, 550.0 + sy, 155.0, Color::RGBA(110, 210, 255, 180));
                 }
-                GreaterEventKind::GildedWarden => {}
+                GreaterEventKind::GildedWarden
+                | GreaterEventKind::HighTide
+                | GreaterEventKind::GoldenGust
+                | GreaterEventKind::BelfryOmen => {}
             }
         }
 
