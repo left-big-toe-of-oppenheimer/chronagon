@@ -1,14 +1,21 @@
 pub mod abilities;
 pub mod arena;
 pub mod civic;
+pub mod ecs;
 pub mod events;
 pub mod pipes;
 
 use abilities::{all_abilities, all_consumables, AbilityId, ConsumableKind, PlayerAbilities};
 use arena::{Arena, NodeKind, PLAY_MAX_X, PLAY_MAX_Y, PLAY_MIN_X, PLAY_MIN_Y};
 use civic::{CivicIndexes, ObjectiveKind, PersonalObjective, ASCENSION_WIN_SCORE};
+use ecs::{
+    count_npcs_by_owner, damage_enemy_npcs_in_radius, issue_rally_order, snapshot_render_npcs,
+    spawn_harvester, spawn_march_npc, spawn_pipe_npc, spawn_sky_lantern, step_ecs_world, EcsEvent,
+    NpcRole, RenderNpc,
+};
 use events::{GreaterEvent, GreaterEventKind};
-use pipes::{ActiveUnit, EpochWheel, PipeMode, TemporalCocoon, TemporalPipe, UnitKind};
+use hecs::World;
+use pipes::{EpochWheel, PipeMode, TemporalCocoon, TemporalPipe, UnitKind};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
@@ -25,11 +32,11 @@ pub const PLAYER_NAMES: [&str; 4] = ["CRIMSON", "AURELIA", "VIRIDIAN", "COBALT"]
 pub struct PlayerInput {
     pub move_x: f32,
     pub move_y: f32,
-    pub link_pressed: bool,       // Space / Enter: start or finish linking a Temporal Pipe
-    pub dispatch_pressed: bool,   // R / F: dispatch selected unit into outgoing pipes
-    pub cycle_pipe_pressed: bool, // Q: cycle pipe mode (+0/+1/+2/Loop)
-    pub cycle_unit_pressed: bool, // E: cycle unit type (Courier/Golem/Pulse)
-    pub throw_pressed: bool,      // C / Shift: throw consumable crafted on phone!
+    pub link_pressed: bool,       // Space / Enter: Link Temporal Pipe (on node) OR Rally NPC Swarm (in open arena)
+    pub dispatch_pressed: bool,   // R / F: Dispatch NPC along Temporal Pipe OR spawn & march squad
+    pub cycle_pipe_pressed: bool, // Q: Cycle pipe mode (+0/+1/+2/Loop)
+    pub cycle_unit_pressed: bool, // E: Cycle NPC role (Harvester/Courier/Golem/Pulse)
+    pub throw_pressed: bool,      // C / Shift: Throw consumable at Command Cursor!
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,7 +55,7 @@ pub enum PhoneCommand {
     BuyConsumable { player_id: usize, kind: ConsumableKind },
     UnleashLanterns { player_id: usize },
     UnleashStarfall { player_id: usize },
-    CivicReform { player_id: usize }, // Spend silk to calm riots (+DEM, +GCI)
+    CivicReform { player_id: usize },
     /// Remote Laptop/Browser Keyboard movement state (Wi-Fi / Ethernet / USB-Tether / BT PAN)
     KeyState {
         player_id: usize,
@@ -106,11 +113,15 @@ pub struct Player {
     pub id: usize,
     pub active: bool,
     pub phone_connected: bool,
+    /// Tactical Command Cursor / Banner coordinates (glides freely over the arena!)
     pub x: f32,
     pub y: f32,
-    pub facing: f32,
+    pub rally_pulse: f32,
     pub stun_timer: f32,
     pub silk: f32,
+    pub harvester_spawn_timer: f32,
+    pub npc_count: usize,
+    pub harvester_count: usize,
     pub selected_pipe_mode: PipeMode,
     pub selected_unit: UnitKind,
     /// If player started linking a pipe from a node, store its ID
@@ -125,13 +136,16 @@ impl Player {
     pub fn new(id: usize, x: f32, y: f32, rng: &mut impl Rng) -> Self {
         Self {
             id,
-            active: id < 2, // P1 & P2 active by default; P3/P4 join via keyboard or lobby
+            active: id < 2,
             phone_connected: false,
             x,
             y,
-            facing: 1.0,
+            rally_pulse: 0.0,
             stun_timer: 0.0,
             silk: 45.0,
+            harvester_spawn_timer: 2.0,
+            npc_count: 0,
+            harvester_count: 0,
             selected_pipe_mode: PipeMode::EchoOne,
             selected_unit: UnitKind::Courier,
             linking_from: None,
@@ -140,6 +154,28 @@ impl Player {
             objective: PersonalObjective::random(100 + id as u32, rng),
             riot_flash: 0.0,
         }
+    }
+
+    pub fn harvester_cap(&self) -> usize {
+        let mut cap = 6usize;
+        if self.abilities.has(AbilityId::ClandestineExtraction) {
+            cap += 4;
+        }
+        if self.abilities.has(AbilityId::TwinWeaveLoom) {
+            cap += 2;
+        }
+        cap + (self.civic.hdi as usize / 30)
+    }
+
+    pub fn harvester_carry_capacity(&self) -> f32 {
+        let mut cap = 10.0;
+        if self.abilities.has(AbilityId::ClandestineExtraction) {
+            cap *= 1.45;
+        }
+        if self.civic.hdi < 25.0 {
+            cap *= 0.7;
+        }
+        cap
     }
 }
 
@@ -150,7 +186,6 @@ pub enum MatchPhase {
     GameOver,
 }
 
-/// Snapshot sent to a player's Phone Companion via WebSocket
 #[derive(Debug, Clone, Serialize)]
 pub struct PhonePlayerView {
     pub player_id: usize,
@@ -180,7 +215,8 @@ pub struct GameSim {
     pub players: Vec<Player>,
     pub pipes: Vec<TemporalPipe>,
     pub cocoons: Vec<TemporalCocoon>,
-    pub units: Vec<ActiveUnit>,
+    /// Archetype-based hecs ECS World managing all autonomous & commanded NPCs!
+    pub ecs: World,
     pub greater_event: Option<GreaterEvent>,
     pub next_event_timer: f32,
     pub event_cycle_idx: usize,
@@ -208,7 +244,7 @@ impl GameSim {
         Self {
             phase: MatchPhase::Lobby,
             match_time: 0.0,
-            max_match_time: 420.0, // 7 minute match cap
+            max_match_time: 420.0,
             winner: None,
             win_reason: String::new(),
             arena,
@@ -216,7 +252,7 @@ impl GameSim {
             players,
             pipes: Vec::new(),
             cocoons: Vec::new(),
-            units: Vec::new(),
+            ecs: World::new(),
             greater_event: None,
             next_event_timer: 28.0,
             event_cycle_idx: 0,
@@ -236,19 +272,39 @@ impl GameSim {
             self.players[i].active = active_flags[i];
             self.players[i].phone_connected = phone_flags[i];
         }
-        // Ensure at least 2 players are active
         if self.players.iter().filter(|p| p.active).count() < 2 {
             self.players[0].active = true;
             self.players[1].active = true;
         }
-        // Seed starter consumables so players can also test throwing right away
-        for p in &mut self.players {
-            if p.active {
-                p.abilities.consumables.push(ConsumableKind::FireworkSalvo);
+        let mut rng = rand::rng();
+        for i in 0..4 {
+            if self.players[i].active {
+                self.players[i]
+                    .abilities
+                    .consumables
+                    .push(ConsumableKind::FireworkSalvo);
+                // Seed 4 autonomous Harvester NPCs per active polity in hecs::World!
+                let cap = self.players[i].harvester_carry_capacity();
+                for _ in 0..4 {
+                    spawn_harvester(&mut self.ecs, &self.arena, i, cap, &mut rng);
+                }
             }
         }
+        self.refresh_npc_counts();
         self.phase = MatchPhase::Playing;
         self.audio_queue.push(AudioCue::EpochBell(0));
+    }
+
+    pub fn render_npcs(&self) -> Vec<RenderNpc> {
+        snapshot_render_npcs(&self.ecs)
+    }
+
+    fn refresh_npc_counts(&mut self) {
+        let (total, harvesters) = count_npcs_by_owner(&self.ecs);
+        for i in 0..4 {
+            self.players[i].npc_count = total[i];
+            self.players[i].harvester_count = harvesters[i];
+        }
     }
 
     pub fn toggle_player_active(&mut self, id: usize) {
@@ -323,7 +379,6 @@ impl GameSim {
                 self.players[player_id].civic.hdi += def.hdi_delta;
                 self.players[player_id].civic.good_realm += def.gci_delta;
 
-                // Continuous visual integration for Immediate Visual upgrades!
                 if ability == AbilityId::GildedConduits {
                     for pipe in &mut self.pipes {
                         if pipe.owner == player_id {
@@ -337,7 +392,6 @@ impl GameSim {
                     self.add_float_text(px, py - 35.0, format!("UPGRADE: {}", def.name), [255, 225, 130]);
                     self.audio_queue.push(AudioCue::AbilityUnlocked);
                 }
-                // Note: HiddenStealth & HiddenStockpile deliberately show NO reveal on the main screen!
             }
             PhoneCommand::BuyConsumable { player_id, kind } => {
                 if player_id >= 4 || !self.players[player_id].active || self.players[player_id].civic.collapsed {
@@ -366,11 +420,11 @@ impl GameSim {
                     return;
                 }
                 self.players[player_id].abilities.lantern_stacks = 0;
-                let (px, py) = (self.players[player_id].x, self.players[player_id].y);
+                let home = &self.arena.nodes[player_id];
+                let (hx, hy) = (home.x, home.y);
                 let mut rng = rand::rng();
                 let count = stacks * 2;
                 for _ in 0..count {
-                    // Pick a rival weaver or enemy-owned node or Warden as firework target!
                     let (tx, ty) = if let Some(ev) = &self.greater_event {
                         if ev.kind == GreaterEventKind::GildedWarden {
                             (ev.warden_x, ev.warden_y)
@@ -383,7 +437,7 @@ impl GameSim {
                             .players
                             .iter()
                             .filter(|p| p.active && p.id != player_id && !p.civic.collapsed)
-                            .map(|p| (p.x, p.y))
+                            .map(|p| (self.arena.nodes[p.id].x, self.arena.nodes[p.id].y))
                             .collect();
                         if !rivals.is_empty() && rng.random_bool(0.65) {
                             rivals[rng.random_range(0..rivals.len())]
@@ -392,27 +446,20 @@ impl GameSim {
                             (self.arena.nodes[n].x, self.arena.nodes[n].y)
                         }
                     };
-                    let uid = self.alloc_id();
-                    self.units.push(ActiveUnit {
-                        id: uid,
-                        owner: player_id,
-                        kind: UnitKind::SkyLantern,
-                        pipe_id: None,
-                        from_node: 0,
-                        to_node: 0,
-                        progress: 0.0,
-                        x: px + rng.random_range(-28.0..28.0),
-                        y: py + rng.random_range(-28.0..28.0),
-                        target_x: tx + rng.random_range(-40.0..40.0),
-                        target_y: ty + rng.random_range(-40.0..40.0),
-                        speed_mult: 1.0,
-                    });
+                    spawn_sky_lantern(
+                        &mut self.ecs,
+                        player_id,
+                        hx + rng.random_range(-28.0..28.0),
+                        hy + rng.random_range(-28.0..28.0),
+                        tx + rng.random_range(-40.0..40.0),
+                        ty + rng.random_range(-40.0..40.0),
+                    );
                 }
                 self.players[player_id].civic.good_realm -= stacks as f32 * 2.5;
-                self.spawn_burst(px, py, [255, 165, 70], 35, 220.0);
+                self.spawn_burst(hx, hy, [255, 165, 70], 35, 220.0);
                 self.add_float_text(
-                    px,
-                    py - 45.0,
+                    hx,
+                    hy - 45.0,
                     format!("SKY-LANTERN SALVO x{}!", stacks),
                     [255, 190, 90],
                 );
@@ -428,7 +475,6 @@ impl GameSim {
                 }
                 self.players[player_id].abilities.starfall_stacks = 0;
                 let (px, py) = (self.players[player_id].x, self.players[player_id].y);
-                // Bless own civic indexes & haste all own pipes & shock rivals!
                 self.players[player_id].civic.hdi += stacks as f32 * 3.5;
                 self.players[player_id].civic.democracy += stacks as f32 * 2.5;
                 for pipe in &mut self.pipes {
@@ -466,9 +512,7 @@ impl GameSim {
                 self.add_float_text(px, py - 35.0, "CIVIC REFORM +DEM", [120, 245, 190]);
                 self.audio_queue.push(AudioCue::AbilityUnlocked);
             }
-            PhoneCommand::KeyState { .. } | PhoneCommand::KeyAction { .. } => {
-                // Routed to InputManager's remote keyboard abstraction layer
-            }
+            PhoneCommand::KeyState { .. } | PhoneCommand::KeyAction { .. } => {}
         }
     }
 
@@ -499,7 +543,6 @@ impl GameSim {
     pub fn step(&mut self, dt: f32, inputs: &[PlayerInput; 4]) {
         self.screen_shake = (self.screen_shake - dt * 24.0).max(0.0);
 
-        // Update particles & floating text even in lobby/gameover
         for pt in &mut self.particles {
             pt.x += pt.vx * dt;
             pt.y += pt.vy * dt;
@@ -522,7 +565,6 @@ impl GameSim {
         self.match_time += dt;
         self.arena.update(dt);
 
-        // Epoch wheel speed slows during Pendulum Stall!
         self.epoch.speed_scale = match &self.greater_event {
             Some(ev) if ev.kind == GreaterEventKind::PendulumStall => 0.35,
             _ => 1.0,
@@ -533,12 +575,11 @@ impl GameSim {
             self.on_epoch_beat();
         }
 
-        // Update pipe haste timers
         for pipe in &mut self.pipes {
             pipe.haste_timer = (pipe.haste_timer - dt).max(0.0);
         }
 
-        // Update players & process keyboard inputs
+        // Update players, keyboard command cursors & auto-spawn Harvesters
         for i in 0..4 {
             if !self.players[i].active || self.players[i].civic.collapsed {
                 continue;
@@ -546,13 +587,27 @@ impl GameSim {
             self.update_player(i, dt, inputs[i]);
         }
 
-        // Update travelling units
-        self.update_units(dt);
+        // Step hecs::World ECS systems for all NPCs!
+        let in_riot = [
+            self.players[0].civic.in_riot,
+            self.players[1].civic.in_riot,
+            self.players[2].civic.in_riot,
+            self.players[3].civic.in_riot,
+        ];
+        let warden_pos = self.greater_event.as_ref().and_then(|ev| {
+            if ev.kind == GreaterEventKind::GildedWarden {
+                Some((ev.warden_x, ev.warden_y))
+            } else {
+                None
+            }
+        });
+        let ecs_events = step_ecs_world(&mut self.ecs, &self.arena, dt, in_riot, warden_pos);
+        for ev in ecs_events {
+            self.handle_ecs_event(ev);
+        }
+        self.refresh_npc_counts();
 
-        // Update Greater Events
         self.update_greater_events(dt);
-
-        // Check Win / Collapse conditions
         self.check_match_end();
     }
 
@@ -560,7 +615,6 @@ impl GameSim {
         let beat = self.epoch.beat_index;
         self.audio_queue.push(AudioCue::EpochBell(self.epoch.phase()));
 
-        // Release Temporal Cocoons whose release_beat has arrived!
         let mut ready = Vec::new();
         let mut remaining = Vec::new();
         for c in self.cocoons.drain(..) {
@@ -578,7 +632,6 @@ impl GameSim {
             }
         }
 
-        // CycleLoop pipes automatically re-fire every 4 beats!
         if beat % 4 == 0 {
             let loop_pipes: Vec<TemporalPipe> = self
                 .pipes
@@ -598,69 +651,56 @@ impl GameSim {
 
     fn update_player(&mut self, i: usize, dt: f32, inp: PlayerInput) {
         let mut rng = rand::rng();
+        let cap = self.players[i].harvester_cap();
+        let carry_cap = self.players[i].harvester_carry_capacity();
+        let cur_harvesters = self.players[i].harvester_count;
+
         let p = &mut self.players[i];
 
-        // Passive Silk income (boosted secretly by Clandestine Extraction!)
-        let mut income = 3.2;
-        if p.abilities.has(AbilityId::ClandestineExtraction) {
-            income *= 1.45;
-        }
-        if p.civic.hdi < 25.0 {
-            income *= 0.7;
-        }
-        p.silk = (p.silk + income * dt).min(250.0);
+        // Tiny emergency trickle (0.4/s); primary Silk acquisition is performed automatically by ECS Harvesters!
+        p.silk = (p.silk + 0.4 * dt).min(300.0);
 
-        // Passive Civic Lanterns aura
+        // Automatic Foundry Harvester replenishment up to harvester_cap
+        if cur_harvesters < cap {
+            p.harvester_spawn_timer -= dt;
+            if p.harvester_spawn_timer <= 0.0 {
+                p.harvester_spawn_timer = 5.5;
+                spawn_harvester(&mut self.ecs, &self.arena, i, carry_cap, &mut rng);
+            }
+        }
+
         if p.abilities.has(AbilityId::CivicLanterns) {
             p.civic.democracy += 0.55 * dt;
             p.civic.hdi += 0.35 * dt;
         }
 
-        // Hidden stockpile charging
         p.abilities.update_hidden_charges(dt);
-
-        // Update Civic Indexes & Riot state
         p.civic.clamp_and_update(dt);
         p.riot_flash = (p.riot_flash - dt * 2.0).max(0.0);
+        p.rally_pulse = (p.rally_pulse - dt * 2.2).max(0.0);
         p.stun_timer = (p.stun_timer - dt).max(0.0);
 
-        // Emit riot sparks visually when Democracy < 25!
-        let (px, py, in_riot, stunned) = (p.x, p.y, p.civic.in_riot, p.stun_timer > 0.0);
-        if in_riot && rng.random_bool(0.14) {
-            self.spawn_burst(px, py - 12.0, [255, 65, 75], 2, 75.0);
-        }
+        let (px, py, stunned) = (p.x, p.y, p.stun_timer > 0.0);
 
-        // Movement (blocked by closed Iron Gates or lowered Sluice-Bridges!)
+        // Swift Tactical Command Cursor movement (glides unobstructed across the entire arena!)
         if !stunned && (inp.move_x.abs() > 0.01 || inp.move_y.abs() > 0.01) {
-            let speed = 320.0;
+            let speed = 460.0;
             let len = inp.move_x.hypot(inp.move_y).max(1.0);
-            let nx = (px + (inp.move_x / len) * speed * dt).clamp(PLAY_MIN_X, PLAY_MAX_X);
-            let ny = (py + (inp.move_y / len) * speed * dt).clamp(PLAY_MIN_Y, PLAY_MAX_Y);
-            if !self.arena.is_blocked(nx, py) {
-                self.players[i].x = nx;
-            }
-            if !self.arena.is_blocked(self.players[i].x, ny) {
-                self.players[i].y = ny;
-            }
-            if inp.move_x.abs() > 0.05 {
-                self.players[i].facing = inp.move_x.signum();
-            }
+            self.players[i].x = (px + (inp.move_x / len) * speed * dt).clamp(PLAY_MIN_X, PLAY_MAX_X);
+            self.players[i].y = (py + (inp.move_y / len) * speed * dt).clamp(PLAY_MIN_Y, PLAY_MAX_Y);
         }
 
         if stunned {
             return;
         }
 
-        // Cycle Pipe Mode
         if inp.cycle_pipe_pressed {
             self.players[i].selected_pipe_mode = self.players[i].selected_pipe_mode.next();
         }
-        // Cycle Unit Type
         if inp.cycle_unit_pressed {
             self.players[i].selected_unit = self.players[i].selected_unit.next_dispatchable();
         }
 
-        // Check for Civic Riot misfire on major actions!
         let misfire_chance = self.players[i].civic.riot_misfire_chance();
         let mut try_misfire = |sim: &mut Self, action_label: &str| -> bool {
             if misfire_chance > 0.0 && rng.random::<f32>() < misfire_chance {
@@ -671,10 +711,10 @@ impl GameSim {
             }
         };
 
-        // Action 1: Link Temporal Pipe between nearest Arena Nodes
+        // Action 1 (Space/Enter): Link Temporal Pipe when on a node, OR Rally nearby NPC swarm!
         if inp.link_pressed {
             let (cx, cy) = (self.players[i].x, self.players[i].y);
-            if let Some(node_id) = self.arena.nearest_node(cx, cy, 82.0) {
+            if let Some(node_id) = self.arena.nearest_node(cx, cy, 78.0) {
                 if let Some(from_id) = self.players[i].linking_from {
                     if from_id == node_id {
                         self.players[i].linking_from = None;
@@ -688,30 +728,87 @@ impl GameSim {
                     self.players[i].linking_from = Some(node_id);
                     self.arena.nodes[node_id].pulse_glow = 1.0;
                 }
-            } else {
+            } else if self.players[i].linking_from.is_some() {
                 self.players[i].linking_from = None;
+            } else if !try_misfire(self, "RIOT: SQUAD REFUSED ORDER!") {
+                // Issue ECS Rally Order to nearby NPCs!
+                let ordered = issue_rally_order(&mut self.ecs, i, cx, cy, 340.0, 10);
+                self.players[i].rally_pulse = 1.0;
+                if ordered > 0 {
+                    self.spawn_burst(cx, cy, PLAYER_COLORS[i], 14, 110.0);
+                    self.add_float_text(cx, cy - 28.0, format!("RALLY x{}", ordered), PLAYER_COLORS[i]);
+                    self.audio_queue.push(AudioCue::UnitDispatched);
+                }
             }
         }
 
-        // Action 2: Dispatch Unit / Pulse-Spark into outgoing Temporal Pipes at nearest node
+        // Action 2 (R/F): Dispatch NPC into Temporal Pipes (if on node with pipes) OR direct-spawn squad!
         if inp.dispatch_pressed {
             let (cx, cy) = (self.players[i].x, self.players[i].y);
-            if let Some(node_id) = self.arena.nearest_node(cx, cy, 90.0) {
-                if !try_misfire(self, "RIOT: STRIKE REFUSED!") {
-                    self.dispatch_from_node(i, node_id);
+            if !try_misfire(self, "RIOT: DEPLOYMENT STALLED!") {
+                if let Some(node_id) = self.arena.nearest_node(cx, cy, 85.0) {
+                    let has_outgoing = self
+                        .pipes
+                        .iter()
+                        .any(|p| p.owner == i && p.from_node == node_id);
+                    if has_outgoing {
+                        self.dispatch_from_node(i, node_id);
+                    } else {
+                        self.direct_spawn_npc(i, cx, cy);
+                    }
+                } else {
+                    self.direct_spawn_npc(i, cx, cy);
                 }
             }
         }
 
-        // Action 3: Throw Consumable crafted on Phone via Keyboard!
-        if inp.throw_pressed {
-            if !self.players[i].abilities.consumables.is_empty() {
-                if !try_misfire(self, "RIOT: CONSUMABLE BACKFIRE!") {
-                    let kind = self.players[i].abilities.consumables.remove(0);
-                    self.execute_consumable(i, kind);
-                }
+        // Action 3 (C/Shift): Throw Phone-Forged Consumable right at Command Cursor!
+        if inp.throw_pressed && !self.players[i].abilities.consumables.is_empty() {
+            if !try_misfire(self, "RIOT: CONSUMABLE BACKFIRE!") {
+                let kind = self.players[i].abilities.consumables.remove(0);
+                self.execute_consumable(i, kind);
             }
         }
+    }
+
+    fn direct_spawn_npc(&mut self, owner: usize, target_x: f32, target_y: f32) {
+        let unit_kind = self.players[owner].selected_unit;
+        let cost = unit_kind.cost();
+        if self.players[owner].silk < cost {
+            self.add_float_text(target_x, target_y - 28.0, "NEED SILK", [220, 140, 140]);
+            return;
+        }
+        self.players[owner].silk -= cost;
+        let home = &self.arena.nodes[owner.min(3)];
+        let (hx, hy) = (home.x, home.y);
+
+        if unit_kind == UnitKind::Harvester {
+            let mut rng = rand::rng();
+            let cap = self.players[owner].harvester_carry_capacity();
+            spawn_harvester(&mut self.ecs, &self.arena, owner, cap, &mut rng);
+            self.add_float_text(hx, hy - 30.0, "+HARVESTER", PLAYER_COLORS[owner]);
+        } else {
+            spawn_march_npc(
+                &mut self.ecs,
+                owner,
+                NpcRole::from_unit_kind(unit_kind),
+                hx,
+                hy,
+                target_x,
+                target_y,
+            );
+            if unit_kind == UnitKind::IronGolem {
+                self.advance_objective(owner, ObjectiveKind::SpawnGolems);
+            }
+            self.add_float_text(
+                target_x,
+                target_y - 28.0,
+                format!("MARCH {}", unit_kind.label()),
+                PLAYER_COLORS[owner],
+            );
+        }
+        self.spawn_burst(hx, hy, PLAYER_COLORS[owner], 10, 95.0);
+        self.audio_queue.push(AudioCue::UnitDispatched);
     }
 
     fn trigger_riot_misfire(&mut self, player_id: usize, label: &str) {
@@ -723,10 +820,8 @@ impl GameSim {
         self.audio_queue.push(AudioCue::RiotMisfire);
         self.screen_shake = self.screen_shake.max(6.0);
 
-        // Unwanted side-effect on the arena!
         match rng.random_range(0..3) {
             0 => {
-                // Randomly flip a bridge or gate!
                 if rng.random_bool(0.5) {
                     let b = rng.random_range(0..self.arena.bridges.len());
                     self.arena.bridges[b].raised = !self.arena.bridges[b].raised;
@@ -736,13 +831,11 @@ impl GameSim {
                 }
             }
             1 => {
-                // Reverse one of the player's own pipes!
                 if let Some(pipe) = self.pipes.iter_mut().find(|p| p.owner == player_id) {
                     std::mem::swap(&mut pipe.from_node, &mut pipe.to_node);
                 }
             }
             _ => {
-                // Drain a bit of stability from civil unrest
                 self.players[player_id].civic.stability -= 3.5;
             }
         }
@@ -760,7 +853,6 @@ impl GameSim {
             existing.mode = mode;
             existing.gilded = gilded;
         } else {
-            // Limit 6 pipes per player (replace oldest if exceeding)
             let owned_count = self.pipes.iter().filter(|p| p.owner == owner).count();
             if owned_count >= 6 {
                 if let Some(pos) = self.pipes.iter().position(|p| p.owner == owner) {
@@ -809,8 +901,6 @@ impl GameSim {
             .collect();
 
         if outgoing.is_empty() {
-            let (px, py) = (self.players[owner].x, self.players[owner].y);
-            self.add_float_text(px, py - 30.0, "LINK A PIPE FIRST!", [240, 200, 130]);
             return;
         }
 
@@ -826,7 +916,6 @@ impl GameSim {
                 self.enqueue_on_pipe(pipe, owner, UnitKind::Courier);
             }
             if has_shadow {
-                // Hidden surprise surge!
                 self.enqueue_on_pipe(pipe, owner, unit_kind);
             }
             if pipe.mode == PipeMode::CycleLoop {
@@ -859,29 +948,19 @@ impl GameSim {
     }
 
     fn spawn_unit_on_pipe(&mut self, pipe: &TemporalPipe, owner: usize, kind: UnitKind) {
-        let (from_x, from_y) = {
-            let from = &self.arena.nodes[pipe.from_node];
-            (from.x, from.y)
-        };
         let mut speed_mult = if pipe.gilded { 1.35 } else { 1.0 };
         if pipe.haste_timer > 0.0 {
             speed_mult *= 1.65;
         }
-        let uid = self.alloc_id();
-        self.units.push(ActiveUnit {
-            id: uid,
+        spawn_pipe_npc(
+            &mut self.ecs,
+            &self.arena,
             owner,
-            kind,
-            pipe_id: Some(pipe.id),
-            from_node: pipe.from_node,
-            to_node: pipe.to_node,
-            progress: 0.0,
-            x: from_x,
-            y: from_y,
-            target_x: 0.0,
-            target_y: 0.0,
+            NpcRole::from_unit_kind(kind),
+            pipe.from_node,
+            pipe.to_node,
             speed_mult,
-        });
+        );
     }
 
     fn execute_consumable(&mut self, owner: usize, kind: ConsumableKind) {
@@ -890,39 +969,46 @@ impl GameSim {
 
         match kind {
             ConsumableKind::IronRain => {
-                // Metaphorical Air Strike: Explosive Iron Rain around target zone
                 self.players[owner].civic.good_realm -= 7.0;
                 self.players[owner].civic.democracy -= 4.0;
                 self.screen_shake = self.screen_shake.max(12.0);
                 self.spawn_burst(px, py, [255, 115, 65], 45, 290.0);
-                self.add_float_text(px, py - 40.0, "EXPLOSIVE IRON RAIN!", [255, 130, 75]);
+                let killed = damage_enemy_npcs_in_radius(&mut self.ecs, owner, px, py, 240.0, 55.0);
+                self.add_float_text(
+                    px,
+                    py - 40.0,
+                    if killed > 0 {
+                        format!("IRON RAIN! (-{} NPC)", killed)
+                    } else {
+                        "EXPLOSIVE IRON RAIN!".into()
+                    },
+                    [255, 130, 75],
+                );
                 self.audio_queue.push(AudioCue::IronRain);
 
                 for p in &mut self.players {
                     if p.active && p.id != owner && !p.civic.collapsed {
-                        let d = (p.x - px).hypot(p.y - py);
-                        if d < 320.0 {
-                            let dmg = if p.abilities.has(AbilityId::IronBastion) { 6.5 } else { 11.0 };
+                        let home = &self.arena.nodes[p.id];
+                        if (home.x - px).hypot(home.y - py) < 280.0 {
+                            let dmg = if p.abilities.has(AbilityId::IronBastion) { 6.0 } else { 10.0 };
                             p.civic.stability -= dmg;
-                            p.stun_timer = p.stun_timer.max(1.5);
                         }
                     }
                 }
                 if let Some(ev) = &mut self.greater_event {
-                    if ev.kind == GreaterEventKind::GildedWarden {
-                        let d = (ev.warden_x - px).hypot(ev.warden_y - py);
-                        if d < 340.0 {
-                            ev.add_contribution(owner, 26.0);
-                        }
+                    if ev.kind == GreaterEventKind::GildedWarden
+                        && (ev.warden_x - px).hypot(ev.warden_y - py) < 340.0
+                    {
+                        ev.add_contribution(owner, 26.0);
                     }
                 }
             }
             ConsumableKind::WorldTremor => {
-                // Metaphorical Earthquake: Shakes the entire arena, stuns rivals, flips nearby bridges/gates!
                 self.players[owner].civic.good_realm -= 5.0;
                 self.players[owner].civic.democracy -= 2.0;
                 self.screen_shake = self.screen_shake.max(18.0);
                 self.spawn_burst(px, py, [215, 175, 110], 50, 320.0);
+                damage_enemy_npcs_in_radius(&mut self.ecs, owner, px, py, 320.0, 30.0);
                 self.add_float_text(px, py - 40.0, "WORLD-TREMOR!", [235, 195, 120]);
                 self.audio_queue.push(AudioCue::Earthquake);
 
@@ -938,28 +1024,21 @@ impl GameSim {
                 }
                 for p in &mut self.players {
                     if p.active && p.id != owner && !p.civic.collapsed {
-                        p.stun_timer = p.stun_timer.max(1.8);
-                        let dmg = if p.abilities.has(AbilityId::IronBastion) { 4.0 } else { 7.0 };
+                        let dmg = if p.abilities.has(AbilityId::IronBastion) { 3.5 } else { 6.5 };
                         p.civic.stability -= dmg;
                     }
                 }
             }
             ConsumableKind::FireworkSalvo => {
-                // Festive explosive iron-fireworks burst
                 self.players[owner].civic.democracy += 6.0;
                 self.players[owner].civic.good_realm -= 2.0;
                 self.screen_shake = self.screen_shake.max(9.0);
                 self.spawn_burst(px, py, [255, 225, 95], 40, 260.0);
                 self.spawn_burst(px, py, [255, 95, 130], 25, 210.0);
+                damage_enemy_npcs_in_radius(&mut self.ecs, owner, px, py, 200.0, 35.0);
                 self.add_float_text(px, py - 40.0, "GILDED FIREWORKS!", [255, 230, 115]);
                 self.audio_queue.push(AudioCue::FireworkBurst);
 
-                for p in &mut self.players {
-                    if p.active && p.id != owner && !p.civic.collapsed && (p.x - px).hypot(p.y - py) < 260.0 {
-                        let dmg = if p.abilities.has(AbilityId::IronBastion) { 4.5 } else { 7.5 };
-                        p.civic.stability -= dmg;
-                    }
-                }
                 if let Some(ev) = &mut self.greater_event {
                     if ev.kind == GreaterEventKind::GildedWarden {
                         ev.add_contribution(owner, 18.0);
@@ -967,7 +1046,6 @@ impl GameSim {
                 }
             }
             ConsumableKind::EpochSlip => {
-                // Benevolent temporal haste surge
                 self.players[owner].civic.good_realm += 4.0;
                 self.players[owner].civic.democracy += 3.0;
                 self.players[owner].civic.hdi += 4.0;
@@ -983,117 +1061,104 @@ impl GameSim {
         }
     }
 
-    fn update_units(&mut self, dt: f32) {
-        let mut arrived: Vec<ActiveUnit> = Vec::new();
-        let mut keep: Vec<ActiveUnit> = Vec::new();
-
-        for mut u in self.units.drain(..) {
-            if u.kind == UnitKind::SkyLantern {
-                let dx = u.target_x - u.x;
-                let dy = u.target_y - u.y;
-                let dist = dx.hypot(dy);
-                let step = 230.0 * dt;
-                if dist <= step + 10.0 {
-                    u.x = u.target_x;
-                    u.y = u.target_y;
-                    arrived.push(u);
-                } else {
-                    u.x += (dx / dist) * step;
-                    u.y += (dy / dist) * step;
-                    keep.push(u);
-                }
-            } else {
-                u.progress += u.kind.speed() * u.speed_mult * dt;
-                let from = &self.arena.nodes[u.from_node];
-                let to = &self.arena.nodes[u.to_node];
-                let t = u.progress.clamp(0.0, 1.0);
-                // Smooth curved arc for silk conduit visual feel
-                let mx = (from.x + to.x) * 0.5;
-                let my = (from.y + to.y) * 0.5 - 32.0;
-                let inv = 1.0 - t;
-                u.x = inv * inv * from.x + 2.0 * inv * t * mx + t * t * to.x;
-                u.y = inv * inv * from.y + 2.0 * inv * t * my + t * t * to.y;
-
-                if u.progress >= 1.0 {
-                    arrived.push(u);
-                } else {
-                    keep.push(u);
+    fn handle_ecs_event(&mut self, ev: EcsEvent) {
+        match ev {
+            EcsEvent::SilkDelivered { owner, amount, x, y } => {
+                if owner < 4 && !self.players[owner].civic.collapsed {
+                    self.players[owner].silk = (self.players[owner].silk + amount).min(300.0);
+                    self.spawn_burst(x, y, [255, 224, 125], 6, 65.0);
                 }
             }
-        }
-        self.units = keep;
-
-        for u in arrived {
-            self.on_unit_arrived(u);
+            EcsEvent::PipeArrived { owner, role, to_node } => {
+                self.on_pipe_npc_arrived(owner, role, to_node);
+            }
+            EcsEvent::LanternDetonated { owner, x, y } => {
+                self.spawn_burst(x, y, [255, 195, 75], 28, 220.0);
+                self.spawn_burst(x, y, [255, 85, 110], 18, 170.0);
+                self.screen_shake = self.screen_shake.max(6.0);
+                self.audio_queue.push(AudioCue::FireworkBurst);
+                damage_enemy_npcs_in_radius(&mut self.ecs, owner, x, y, 165.0, 45.0);
+                for p in &mut self.players {
+                    if p.active && p.id != owner && !p.civic.collapsed {
+                        let home = &self.arena.nodes[p.id];
+                        if (home.x - x).hypot(home.y - y) < 190.0 {
+                            let dmg = if p.abilities.has(AbilityId::IronBastion) { 3.5 } else { 6.0 };
+                            p.civic.stability -= dmg;
+                        }
+                    }
+                }
+                if let Some(ev) = &mut self.greater_event {
+                    if ev.kind == GreaterEventKind::GildedWarden
+                        && (ev.warden_x - x).hypot(ev.warden_y - y) < 190.0
+                    {
+                        ev.add_contribution(owner, 14.0);
+                    }
+                }
+            }
+            EcsEvent::WardenHit { owner, damage, x, y } => {
+                if let Some(ev) = &mut self.greater_event {
+                    if ev.kind == GreaterEventKind::GildedWarden {
+                        ev.add_contribution(owner, damage);
+                        self.spawn_burst(x, y, [255, 190, 95], 2, 70.0);
+                    }
+                }
+            }
+            EcsEvent::NodeClaimed { owner, node_id, role } => {
+                self.arena.nodes[node_id].owner = Some(owner);
+                self.arena.nodes[node_id].pulse_glow = 1.0;
+                if role == NpcRole::IronGolem {
+                    self.players[owner].civic.stability += 1.5;
+                    self.players[owner].civic.hdi += 1.5;
+                }
+            }
+            EcsEvent::RiotSpark { x, y } => {
+                self.spawn_burst(x, y - 10.0, [255, 65, 75], 2, 65.0);
+            }
         }
     }
 
-    fn on_unit_arrived(&mut self, u: ActiveUnit) {
-        if u.kind == UnitKind::SkyLantern {
-            // Festive firework detonation!
-            self.spawn_burst(u.x, u.y, [255, 195, 75], 28, 220.0);
-            self.spawn_burst(u.x, u.y, [255, 85, 110], 18, 170.0);
-            self.screen_shake = self.screen_shake.max(6.0);
-            self.audio_queue.push(AudioCue::FireworkBurst);
-
-            for p in &mut self.players {
-                if p.active && p.id != u.owner && !p.civic.collapsed && (p.x - u.x).hypot(p.y - u.y) < 165.0 {
-                    let dmg = if p.abilities.has(AbilityId::IronBastion) { 3.5 } else { 6.0 };
-                    p.civic.stability -= dmg;
-                }
-            }
-            if let Some(ev) = &mut self.greater_event {
-                if ev.kind == GreaterEventKind::GildedWarden
-                    && (ev.warden_x - u.x).hypot(ev.warden_y - u.y) < 190.0
-                {
-                    ev.add_contribution(u.owner, 14.0);
-                }
-            }
-            return;
-        }
-
-        let node_id = u.to_node;
+    fn on_pipe_npc_arrived(&mut self, owner: usize, role: NpcRole, node_id: usize) {
         let node_kind = self.arena.nodes[node_id].kind;
         let linked_mech = self.arena.nodes[node_id].linked_mechanism;
         let (nx, ny) = (self.arena.nodes[node_id].x, self.arena.nodes[node_id].y);
         self.arena.nodes[node_id].pulse_glow = 1.0;
 
-        match u.kind {
-            UnitKind::Courier => {
-                self.players[u.owner].silk += 10.0;
+        match role {
+            NpcRole::Courier => {
+                self.players[owner].silk += 10.0;
                 if matches!(node_kind, NodeKind::BellShrine | NodeKind::CentralLoom) {
-                    self.arena.nodes[node_id].owner = Some(u.owner);
-                    self.players[u.owner].civic.hdi += 3.2;
-                    self.players[u.owner].civic.democracy += 1.5;
-                    self.advance_objective(u.owner, ObjectiveKind::DeliverCouriers);
+                    self.arena.nodes[node_id].owner = Some(owner);
+                    self.players[owner].civic.hdi += 3.2;
+                    self.players[owner].civic.democracy += 1.5;
+                    self.advance_objective(owner, ObjectiveKind::DeliverCouriers);
                 }
                 if node_kind == NodeKind::CentralLoom {
                     if let Some(ev) = &mut self.greater_event {
                         if ev.kind == GreaterEventKind::PendulumStall {
-                            ev.add_contribution(u.owner, 1.0);
+                            ev.add_contribution(owner, 1.0);
                         }
                     }
                 }
-                self.spawn_burst(nx, ny, PLAYER_COLORS[u.owner], 10, 95.0);
+                self.spawn_burst(nx, ny, PLAYER_COLORS[owner], 10, 95.0);
             }
-            UnitKind::IronGolem => {
-                self.arena.nodes[node_id].owner = Some(u.owner);
-                self.players[u.owner].civic.stability += 2.5;
-                self.players[u.owner].civic.hdi += 2.0;
+            NpcRole::IronGolem => {
+                self.arena.nodes[node_id].owner = Some(owner);
+                self.players[owner].civic.stability += 2.5;
+                self.players[owner].civic.hdi += 2.0;
                 if let Some(ev) = &mut self.greater_event {
                     match ev.kind {
                         GreaterEventKind::PendulumStall if node_kind == NodeKind::CentralLoom => {
-                            ev.add_contribution(u.owner, 2.0);
+                            ev.add_contribution(owner, 2.0);
                         }
                         GreaterEventKind::GildedWarden => {
-                            ev.add_contribution(u.owner, 15.0);
+                            ev.add_contribution(owner, 15.0);
                         }
                         _ => {}
                     }
                 }
                 self.spawn_burst(nx, ny, [240, 190, 90], 14, 115.0);
             }
-            UnitKind::PulseSpark => {
+            NpcRole::PulseSpark => {
                 match node_kind {
                     NodeKind::BridgeValve => {
                         if let Some(b_idx) = linked_mech {
@@ -1101,7 +1166,7 @@ impl GameSim {
                             let state = if self.arena.bridges[b_idx].raised { "BRIDGE RAISED" } else { "BRIDGE LOWERED" };
                             self.add_float_text(nx, ny - 28.0, state, [120, 225, 255]);
                             self.audio_queue.push(AudioCue::MechanismShift);
-                            self.advance_objective(u.owner, ObjectiveKind::ToggleMechanisms);
+                            self.advance_objective(owner, ObjectiveKind::ToggleMechanisms);
                         }
                     }
                     NodeKind::GateLock => {
@@ -1110,14 +1175,14 @@ impl GameSim {
                             let state = if self.arena.gates[g_idx].open { "GATE OPENED" } else { "GATE SEALED" };
                             self.add_float_text(nx, ny - 28.0, state, [255, 130, 145]);
                             self.audio_queue.push(AudioCue::MechanismShift);
-                            self.advance_objective(u.owner, ObjectiveKind::ToggleMechanisms);
+                            self.advance_objective(owner, ObjectiveKind::ToggleMechanisms);
                         }
                     }
                     NodeKind::AnchorPylon => {
                         self.arena.nodes[node_id].last_pulsed_beat = Some(self.epoch.beat_index);
                         if let Some(ev) = &mut self.greater_event {
                             if ev.kind == GreaterEventKind::AbyssalBreach {
-                                ev.add_contribution(u.owner, 1.0);
+                                ev.add_contribution(owner, 1.0);
                                 self.add_float_text(nx, ny - 28.0, "PYLON ANCHORED!", [190, 145, 255]);
                             }
                         }
@@ -1125,19 +1190,19 @@ impl GameSim {
                     NodeKind::CentralLoom => {
                         if let Some(ev) = &mut self.greater_event {
                             if ev.kind == GreaterEventKind::PendulumStall {
-                                ev.add_contribution(u.owner, 1.0);
+                                ev.add_contribution(owner, 1.0);
                             } else if ev.kind == GreaterEventKind::GildedWarden {
-                                ev.add_contribution(u.owner, 10.0);
+                                ev.add_contribution(owner, 10.0);
                             }
                         }
                     }
                     _ => {
-                        self.players[u.owner].civic.good_realm += 1.2;
+                        self.players[owner].civic.good_realm += 1.2;
                     }
                 }
                 self.spawn_burst(nx, ny, [130, 230, 255], 16, 130.0);
             }
-            UnitKind::SkyLantern => {}
+            NpcRole::Harvester | NpcRole::SkyLantern => {}
         }
     }
 
@@ -1169,22 +1234,15 @@ impl GameSim {
         if let Some(mut ev) = self.greater_event.take() {
             ev.time_left -= dt;
 
-            // Animate Gilded Warden patrolling around the Central Loom
             if ev.kind == GreaterEventKind::GildedWarden {
                 ev.warden_angle += dt * 0.72;
                 ev.warden_x = 960.0 + ev.warden_angle.cos() * 240.0;
                 ev.warden_y = 550.0 + (ev.warden_angle * 1.5).sin() * 140.0;
-                // Players standing too close take stability pressure
-                for p in &mut self.players {
-                    if p.active && !p.civic.collapsed && (p.x - ev.warden_x).hypot(p.y - ev.warden_y) < 95.0 {
-                        let dmg = if p.abilities.has(AbilityId::IronBastion) { 3.0 } else { 5.5 };
-                        p.civic.stability -= dmg * dt;
-                    }
-                }
+                // Warden damages nearby Harvesters/NPCs in the arena!
+                damage_enemy_npcs_in_radius(&mut self.ecs, 99, ev.warden_x, ev.warden_y, 75.0, 12.0 * dt);
             }
 
             if ev.is_complete() {
-                // Cooperative Victory! Everyone gets GCI + Stability; top contributor gets bonus HDI
                 let top_player = (0..4)
                     .max_by(|&a, &b| ev.contributions[a].total_cmp(&ev.contributions[b]))
                     .unwrap_or(0);
@@ -1204,7 +1262,6 @@ impl GameSim {
                 self.audio_queue.push(AudioCue::GreaterEventWin);
                 self.next_event_timer = 36.0;
             } else if ev.time_left <= 0.0 {
-                // Cooperative Failure! Everyone suffers corruption
                 for p in &mut self.players {
                     if p.active && !p.civic.collapsed {
                         let dmg = if p.abilities.has(AbilityId::IronBastion) { 8.0 } else { 14.0 };
@@ -1241,7 +1298,6 @@ impl GameSim {
         let active: Vec<&Player> = self.players.iter().filter(|p| p.active).collect();
         let survivors: Vec<&Player> = active.iter().copied().filter(|p| !p.civic.collapsed).collect();
 
-        // 1. Ascension Victory (composite index reaches threshold)
         if let Some(winner) = survivors
             .iter()
             .find(|p| p.civic.composite_score() >= ASCENSION_WIN_SCORE)
@@ -1257,7 +1313,6 @@ impl GameSim {
             return;
         }
 
-        // 2. Last Polity Standing (if 2+ started and only 1 or 0 remain uncollapsed)
         if active.len() >= 2 && survivors.len() <= 1 {
             self.winner = survivors.first().map(|p| p.id);
             self.win_reason = match self.winner {
@@ -1268,7 +1323,6 @@ impl GameSim {
             return;
         }
 
-        // 3. Match Timer Expired -> Highest Composite Index wins
         if self.match_time >= self.max_match_time {
             let best = survivors
                 .iter()
@@ -1295,7 +1349,6 @@ mod tests {
     fn test_temporal_pipe_echo_and_bridge_toggle() {
         let mut sim = GameSim::new();
         sim.start_match();
-        // Link P1 from NW Foundry (0) -> West Bridge-Valve (8) with +1 Echo
         sim.players[0].selected_pipe_mode = PipeMode::EchoOne;
         sim.players[0].selected_unit = UnitKind::PulseSpark;
         sim.create_or_update_pipe(0, 0, 8);
@@ -1303,18 +1356,59 @@ mod tests {
 
         let initial_raised = sim.arena.bridges[0].raised;
         sim.dispatch_from_node(0, 0);
-        // Should be suspended in a Temporal Cocoon waiting for Beat 1!
         assert_eq!(sim.cocoons.len(), 1);
-        assert_eq!(sim.units.len(), 0);
 
-        // Advance simulation past 1 Epoch Beat (~3.6s) + unit travel time (~2.5s)
         let idle = [PlayerInput::default(); 4];
         for _ in 0..420 {
             sim.step(1.0 / 60.0, &idle);
         }
-        // PulseSpark should have released on Beat 1, travelled to Bridge-Valve, and toggled Bridge 0!
         assert_eq!(sim.cocoons.len(), 0);
         assert_ne!(sim.arena.bridges[0].raised, initial_raised);
+    }
+
+    #[test]
+    fn test_ecs_autonomous_harvesters_acquire_silk() {
+        let mut sim = GameSim::new();
+        sim.start_match();
+        // Each active player starts with 4 autonomous Harvester NPCs in hecs::World
+        assert_eq!(sim.players[0].harvester_count, 4);
+        sim.players[0].silk = 0.0;
+
+        // Simulate 14 seconds: Harvesters travel to Shrine/Loom, gather Silk, and return to Foundry!
+        let idle = [PlayerInput::default(); 4];
+        for _ in 0..840 {
+            sim.step(1.0 / 60.0, &idle);
+        }
+        // Baseline trickle is only 0.4 * 14 = 5.6 Silk; autonomous Harvesters should deliver much more!
+        assert!(
+            sim.players[0].silk > 20.0,
+            "Expected autonomous Harvesters to deliver Silk, got {:.1}",
+            sim.players[0].silk
+        );
+    }
+
+    #[test]
+    fn test_ecs_keyboard_rally_and_consumable_swarm_damage() {
+        let mut sim = GameSim::new();
+        sim.start_match();
+        // Move P1 command cursor into open arena near NW Foundry and press Space to Rally NPCs
+        sim.players[0].x = 360.0;
+        sim.players[0].y = 330.0;
+        let mut inp = [PlayerInput::default(); 4];
+        inp[0].link_pressed = true;
+        sim.step(1.0 / 60.0, &inp);
+        let rallied = sim.render_npcs().iter().filter(|n| n.owner == 0 && n.rallied).count();
+        assert!(rallied >= 1, "Expected keyboard rally to command nearby NPCs");
+
+        // P2 throws Explosive Iron Rain at P1's Foundry (where P1's Harvesters are)
+        let before_p1 = sim.players[0].npc_count;
+        sim.players[1].x = 240.0;
+        sim.players[1].y = 250.0;
+        sim.players[1].abilities.consumables = vec![ConsumableKind::IronRain];
+        let mut inp2 = [PlayerInput::default(); 4];
+        inp2[1].throw_pressed = true;
+        sim.step(1.0 / 60.0, &inp2);
+        assert!(sim.players[0].npc_count < before_p1);
     }
 
     #[test]
@@ -1324,7 +1418,6 @@ mod tests {
         sim.players[0].silk = 200.0;
         sim.create_or_update_pipe(0, 0, 4);
 
-        // 1. Immediate Visual Upgrade -> GildedConduits immediately turns existing pipe gilded
         sim.apply_phone_command(PhoneCommand::UnlockAbility {
             player_id: 0,
             ability: AbilityId::GildedConduits,
@@ -1332,7 +1425,6 @@ mod tests {
         assert!(sim.players[0].abilities.has(AbilityId::GildedConduits));
         assert!(sim.pipes[0].gilded);
 
-        // 2. Hidden Stockpile -> Unlock Sky-Lantern Fireworks, charge stacks, then UNLEASH ALL!
         sim.apply_phone_command(PhoneCommand::UnlockAbility {
             player_id: 0,
             ability: AbilityId::SkyLanternFireworks,
@@ -1341,13 +1433,12 @@ mod tests {
         sim.apply_phone_command(PhoneCommand::UnleashLanterns { player_id: 0 });
         assert_eq!(sim.players[0].abilities.lantern_stacks, 0);
         let lanterns = sim
-            .units
+            .render_npcs()
             .iter()
-            .filter(|u| u.kind == UnitKind::SkyLantern)
+            .filter(|u| u.role == NpcRole::SkyLantern)
             .count();
-        assert_eq!(lanterns, 6); // 3 stacks * 2 lanterns per stack
+        assert_eq!(lanterns, 6);
 
-        // 3. Buy Consumable on Phone -> Throw via Keyboard!
         sim.players[0].abilities.consumables.clear();
         sim.apply_phone_command(PhoneCommand::BuyConsumable {
             player_id: 0,
@@ -1387,7 +1478,6 @@ mod tests {
         sim.greater_event = Some(GreaterEvent::new(GreaterEventKind::AbyssalBreach));
         let before_gci_p2 = sim.players[1].civic.good_realm;
 
-        // Contribute 4 pylon pulses across P1 & P2
         if let Some(ev) = &mut sim.greater_event {
             ev.add_contribution(0, 2.0);
             ev.add_contribution(1, 2.0);
@@ -1398,4 +1488,3 @@ mod tests {
         assert!(sim.players[1].civic.good_realm > before_gci_p2 + 10.0);
     }
 }
-

@@ -4,8 +4,9 @@ use crate::input::InputManager;
 use crate::net::{NetBridge, QrMatrix};
 use crate::sim::abilities::AbilityId;
 use crate::sim::arena::{NodeKind, ARENA_H, ARENA_W};
+use crate::sim::ecs::NpcRole;
 use crate::sim::events::GreaterEventKind;
-use crate::sim::pipes::{PipeMode, UnitKind};
+use crate::sim::pipes::PipeMode;
 use crate::sim::{GameSim, MatchPhase, PLAYER_COLORS, PLAYER_NAMES};
 use font::{draw_text, draw_text_centered};
 use rand::Rng;
@@ -489,22 +490,53 @@ impl Renderer {
             );
         }
 
-        // 7. Active Units (units.png sprites!)
-        let unit_frame = ((self.time * 7.0) as usize % 4) as f32;
-        for u in &sim.units {
-            let row = match u.kind {
-                UnitKind::Courier => 0.0,
-                UnitKind::IronGolem => 1.0,
-                UnitKind::PulseSpark => 2.0,
-                UnitKind::SkyLantern => 3.0,
-            };
-            let oc = PLAYER_COLORS[u.owner];
-            let ux = u.x + sx;
-            let uy = u.y + sy;
-            draw_ring(canvas, ux, uy, 17.0, Color::RGBA(oc[0], oc[1], oc[2], 140));
-            let src = FRect::new(unit_frame * 48.0, row * 48.0, 48.0, 48.0);
-            let dst = FRect::new(ux - 24.0, uy - 24.0, 48.0, 48.0);
-            let _ = canvas.copy(&self.sprites.units, Some(src), Some(dst));
+        // 7. All hecs::World ECS NPCs (Harvesters, Couriers, Iron-Golems, Pulse-Sparks, Sky-Lanterns)
+        for npc in sim.render_npcs() {
+            let oc = PLAYER_COLORS[npc.owner.min(3)];
+            let ux = npc.x + sx;
+            let uy = npc.y + sy;
+            let frame = ((npc.phase as usize) % 4) as f32;
+
+            if npc.rioting {
+                draw_ring(canvas, ux, uy, 17.0, Color::RGBA(255, 50, 68, 220));
+            } else if npc.rallied {
+                draw_ring(canvas, ux, uy, 16.0, Color::RGBA(130, 235, 255, 195));
+            } else {
+                draw_ring(canvas, ux, uy, 14.0, Color::RGBA(oc[0], oc[1], oc[2], 130));
+            }
+
+            match npc.role {
+                NpcRole::Harvester => {
+                    // Compact autonomous Harvester Weaver NPC!
+                    self.sprites.weavers.set_color_mod(
+                        ((oc[0] as u16 + 255) / 2) as u8,
+                        ((oc[1] as u16 + 255) / 2) as u8,
+                        ((oc[2] as u16 + 255) / 2) as u8,
+                    );
+                    let src = FRect::new(frame * 64.0, 0.0, 64.0, 64.0);
+                    let dst = FRect::new(ux - 18.0, uy - 22.0, 36.0, 36.0);
+                    let _ = canvas.copy(&self.sprites.weavers, Some(src), Some(dst));
+                    self.sprites.weavers.set_color_mod(255, 255, 255);
+
+                    // Visible glowing Silk bundle when carrying harvested resources!
+                    if npc.carrying_silk > 0.1 {
+                        canvas.set_draw_color(Color::RGB(255, 226, 115));
+                        let _ = canvas.fill_rect(FRect::new(ux - 4.0, uy - 24.0, 8.0, 8.0));
+                    }
+                }
+                _ => {
+                    let row = match npc.role {
+                        NpcRole::Courier => 0.0,
+                        NpcRole::IronGolem => 1.0,
+                        NpcRole::PulseSpark => 2.0,
+                        NpcRole::SkyLantern => 3.0,
+                        NpcRole::Harvester => 0.0,
+                    };
+                    let src = FRect::new(frame * 48.0, row * 48.0, 48.0, 48.0);
+                    let dst = FRect::new(ux - 22.0, uy - 22.0, 44.0, 44.0);
+                    let _ = canvas.copy(&self.sprites.units, Some(src), Some(dst));
+                }
+            }
         }
 
         // 8. Gilded Warden Boss Sprite (if active!)
@@ -527,8 +559,7 @@ impl Renderer {
             }
         }
 
-        // 9. Weaver Player Avatars + Continuous Visual Upgrades + Civic Riot Effects!
-        let weaver_frame = ((self.time * 6.0) as usize % 4) as f32;
+        // 9. Tactical Keyboard Command Cursors + Home Foundry Visual Upgrades + Civic Riot Effects!
         for p in &sim.players {
             if !p.active || p.civic.collapsed {
                 continue;
@@ -536,63 +567,70 @@ impl Renderer {
             let px = p.x + sx;
             let py = p.y + sy;
             let col = PLAYER_COLORS[p.id];
+            let home = &sim.arena.nodes[p.id];
+            let (hx, hy) = (home.x + sx, home.y + sy);
+
+            // Continuous Visual Upgrades rendered live on Home Foundry!
+            if p.abilities.has(AbilityId::IronBastion) {
+                draw_ring(canvas, hx, hy, 48.0, Color::RGBA(235, 195, 95, 220));
+            }
+            if p.abilities.has(AbilityId::TwinWeaveLoom) {
+                draw_ring(canvas, hx, hy, 56.0, Color::RGBA(255, 235, 145, 155));
+            }
+            if p.abilities.has(AbilityId::CivicLanterns) {
+                for k in 0..3 {
+                    let a = self.time * 2.2 + k as f32 * (std::f32::consts::TAU / 3.0);
+                    let lx = hx + a.cos() * 52.0;
+                    let ly = hy + a.sin() * 38.0;
+                    canvas.set_draw_color(Color::RGB(255, 240, 175));
+                    let _ = canvas.fill_rect(FRect::new(lx - 4.0, ly - 4.0, 8.0, 8.0));
+                }
+            }
 
             // Preview line if currently linking a pipe!
             if let Some(from_id) = p.linking_from {
                 let fn_node = &sim.arena.nodes[from_id];
-                canvas.set_draw_color(Color::RGBA(col[0], col[1], col[2], 190));
+                canvas.set_draw_color(Color::RGBA(col[0], col[1], col[2], 210));
                 let _ = canvas.draw_line(
                     FPoint::new(fn_node.x + sx, fn_node.y + sy),
                     FPoint::new(px, py),
                 );
             }
 
-            // Continuous Visual Upgrade: Iron Bastion brass ring
-            if p.abilities.has(AbilityId::IronBastion) {
-                draw_ring(canvas, px, py, 38.0, Color::RGBA(235, 195, 95, 220));
-            }
-            // Continuous Visual Upgrade: Twin-Weave Loom golden halo
-            if p.abilities.has(AbilityId::TwinWeaveLoom) {
-                draw_ring(canvas, px, py - 8.0, 44.0, Color::RGBA(255, 235, 145, 150));
-            }
-            // Continuous Visual Upgrade: Civic Lanterns orbiting around Weaver
-            if p.abilities.has(AbilityId::CivicLanterns) {
-                for k in 0..3 {
-                    let a = self.time * 2.2 + k as f32 * (std::f32::consts::TAU / 3.0);
-                    let lx = px + a.cos() * 44.0;
-                    let ly = py + a.sin() * 28.0;
-                    canvas.set_draw_color(Color::RGB(255, 240, 175));
-                    let _ = canvas.fill_rect(FRect::new(lx - 4.0, ly - 4.0, 8.0, 8.0));
-                }
+            // Expanding Rally Pulse Ring when player orders nearby NPC swarm!
+            if p.rally_pulse > 0.02 {
+                let rr = 28.0 + (1.0 - p.rally_pulse) * 140.0;
+                draw_ring(
+                    canvas,
+                    px,
+                    py,
+                    rr,
+                    Color::RGBA(col[0], col[1], col[2], (p.rally_pulse * 220.0) as u8),
+                );
             }
 
             // Civic Riot Visuals (DEM < 25)!
             if p.civic.in_riot {
                 let r_pulse = ((self.time * 12.0).sin() * 5.0) as f32;
-                draw_ring(canvas, px, py, 34.0 + r_pulse, Color::RGBA(255, 45, 65, 235));
-                draw_text_centered(canvas, "RIOT!", px, py - 58.0, 2.0, Color::RGB(255, 70, 82));
+                draw_ring(canvas, px, py, 30.0 + r_pulse, Color::RGBA(255, 45, 65, 235));
+                draw_text_centered(canvas, "RIOT!", px, py - 42.0, 1.9, Color::RGB(255, 70, 82));
             }
 
-            // Player color ground indicator
-            draw_ring(canvas, px, py + 18.0, 22.0, Color::RGBA(col[0], col[1], col[2], 220));
+            // Sleek Tactical Command Reticle (zero-mouse keyboard commander cursor!)
+            draw_ring(canvas, px, py, 22.0, Color::RGBA(col[0], col[1], col[2], 235));
+            draw_ring(canvas, px, py, 10.0, Color::RGBA(255, 248, 226, 210));
+            canvas.set_draw_color(Color::RGB(col[0], col[1], col[2]));
+            let _ = canvas.draw_line(FPoint::new(px - 28.0, py), FPoint::new(px - 12.0, py));
+            let _ = canvas.draw_line(FPoint::new(px + 12.0, py), FPoint::new(px + 28.0, py));
+            let _ = canvas.draw_line(FPoint::new(px, py - 28.0), FPoint::new(px, py - 12.0));
+            let _ = canvas.draw_line(FPoint::new(px, py + 12.0), FPoint::new(px, py + 28.0));
 
-            // Weaver sprite (tinted slightly with player identity)
-            self.sprites.weavers.set_color_mod(
-                ((col[0] as u16 + 255) / 2) as u8,
-                ((col[1] as u16 + 255) / 2) as u8,
-                ((col[2] as u16 + 255) / 2) as u8,
-            );
-            let src = FRect::new(weaver_frame * 64.0, 0.0, 64.0, 64.0);
-            let dst = FRect::new(px - 32.0, py - 38.0, 64.0, 64.0);
-            let _ = canvas.copy(&self.sprites.weavers, Some(src), Some(dst));
-            self.sprites.weavers.set_color_mod(255, 255, 255);
-
-            // Player tag & selected mode
+            // Compact command mode tag
             draw_text_centered(
                 canvas,
                 &format!("P{} {} {}", p.id + 1, p.selected_pipe_mode.label(), p.selected_unit.label()),
                 px,
-                py + 28.0,
+                py + 30.0,
                 1.35,
                 Color::RGB(col[0], col[1], col[2]),
             );
@@ -796,14 +834,21 @@ impl Renderer {
                 );
             }
 
-            // Consumable Throw Slot indicator
+            // Consumable Throw Slot & live ECS NPC count indicator
             let cons = p
                 .abilities
                 .consumables
                 .first()
                 .map(|c| format!("C:{:?}({})", c, p.abilities.consumables.len()))
                 .unwrap_or_else(|| "C:NONE".into());
-            draw_text(canvas, &cons, x + 8.0, y + 86.0, 1.35, Color::RGB(255, 215, 125));
+            draw_text(
+                canvas,
+                &format!("{}  NPC:{}", cons, p.npc_count),
+                x + 8.0,
+                y + 86.0,
+                1.35,
+                Color::RGB(255, 215, 125),
+            );
         }
 
         // Bottom strip hint
@@ -811,10 +856,10 @@ impl Renderer {
         let _ = canvas.fill_rect(FRect::new(0.0, 1044.0, ARENA_W, 36.0));
         draw_text_centered(
             canvas,
-            "SPACE/ENT: LINK PIPE  |  R/.: DISPATCH UNIT  |  Q/N: PIPE MODE  |  E/M: UNIT TYPE  |  C/RSHIFT: THROW CONSUMABLE  |  F1: PHONE QR",
+            "SPACE/ENT: LINK PIPE OR RALLY NPCs  |  R/.: DEPLOY/MARCH NPC  |  Q/N: PIPE  |  E/M: ROLE  |  C/RSHIFT: THROW  |  F1: QR",
             ARENA_W * 0.5,
             1055.0,
-            1.65,
+            1.6,
             Color::RGB(178, 170, 200),
         );
     }

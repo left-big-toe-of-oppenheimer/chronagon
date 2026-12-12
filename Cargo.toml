@@ -6,12 +6,13 @@ description = "CHRONAGON — Linux multi-keyboard & phone-companion temporal str
 
 [dependencies]
 sdl3 = { version = "0.23.0", features = ["use-pkg-config", "unsafe_textures"] }
+hecs = "0.11.2"
 evdev = "0.13.2"
 axum = { version = "0.8.9", features = ["ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 futures-util = "0.3"
 qrcode = { version = "0.15.0", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rand = "0.9"
