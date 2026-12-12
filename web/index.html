@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>CHRONAGON — Phone Console</title>
+<style>
+  :root {
+    --bg: #0e0b14;
+    --panel: #191423;
+    --panel2: #221b30;
+    --border: #4a3b5c;
+    --brass: #d9a752;
+    --ivory: #f2ead8;
+    --crimson: #e8445c;
+    --teal: #4cd6a8;
+    --sky: #70c8ff;
+    --muted: #9c92ad;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 12px;
+    background: radial-gradient(circle at top, #1d162a, var(--bg) 70%);
+    color: var(--ivory);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+  }
+  .header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 14px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--brass);
+    margin-bottom: 10px;
+  }
+  .title { font-weight: 800; letter-spacing: 1.5px; font-size: 16px; color: var(--brass); }
+  .pill {
+    padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 13px;
+    background: rgba(217,167,82,0.18); border: 1px solid var(--brass);
+  }
+  .banner {
+    padding: 10px 12px; border-radius: 10px; margin-bottom: 10px;
+    background: rgba(232, 68, 92, 0.22); border: 1px solid var(--crimson);
+    font-size: 13px; display: none;
+  }
+  .banner.show { display: block; }
+  .riot-banner {
+    padding: 10px 12px; border-radius: 10px; margin-bottom: 10px;
+    background: rgba(255, 45, 65, 0.3); border: 2px solid #ff4558;
+    display: none; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .riot-banner.show { display: flex; }
+  .grid4 {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px;
+  }
+  .stat {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 6px; text-align: center;
+  }
+  .stat .lbl { font-size: 10px; color: var(--muted); letter-spacing: 1px; }
+  .stat .val { font-size: 17px; font-weight: 800; margin-top: 2px; }
+  .bar { height: 5px; background: #2c233c; border-radius: 4px; overflow: hidden; margin-top: 5px; }
+  .bar > div { height: 100%; transition: width 0.2s; }
+  .obj-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 10px;
+  }
+  .obj-title { font-size: 13px; font-weight: 700; color: var(--brass); }
+  .obj-desc { font-size: 12px; color: var(--ivory); margin: 4px 0; }
+  .obj-meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+  .tab {
+    padding: 10px 6px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--muted); font-weight: 700; font-size: 12px;
+    text-align: center; cursor: pointer;
+  }
+  .tab.active { background: var(--panel2); color: var(--brass); border-color: var(--brass); }
+  .section-title {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 1.4px;
+    color: var(--muted); margin: 12px 2px 6px;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px; margin-bottom: 8px;
+  }
+  .card.unlocked { border-color: var(--teal); background: rgba(76, 214, 168, 0.08); }
+  .card.hidden-card { border-style: dashed; border-color: #9e6bff; }
+  .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .card-name { font-weight: 700; font-size: 14px; }
+  .tag {
+    font-size: 10px; padding: 2px 7px; border-radius: 999px; font-weight: 700;
+    background: #2c233c; color: var(--ivory);
+  }
+  .tag.vis { background: rgba(217,167,82,0.22); color: var(--brass); }
+  .tag.hid { background: rgba(158,107,255,0.25); color: #d3b8ff; }
+  .tag.stk { background: rgba(232,68,92,0.25); color: #ff9aa8; }
+  .card-desc { font-size: 12px; color: var(--muted); margin: 6px 0 10px; line-height: 1.35; }
+  button {
+    width: 100%; padding: 10px 12px; border-radius: 9px; border: none;
+    font-weight: 800; font-size: 13px; cursor: pointer;
+    background: linear-gradient(135deg, #c9923d, #e4b862); color: #16101e;
+  }
+  button:disabled { opacity: 0.38; cursor: not-allowed; }
+  button.unleash {
+    background: linear-gradient(135deg, #e8445c, #ff8f44); color: #fff;
+    font-size: 15px; padding: 13px; letter-spacing: 1px;
+  }
+  button.reform {
+    width: auto; padding: 7px 10px; font-size: 11px;
+    background: var(--teal); color: #0c1714;
+  }
+  .slot-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .slot-chip {
+    padding: 6px 10px; border-radius: 8px; background: var(--panel2);
+    border: 1px solid var(--brass); font-size: 12px; font-weight: 700;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="title" id="playerTitle">CHRONAGON</div>
+      <div style="font-size:11px;color:var(--muted)" id="epochLine">Connecting...</div>
+    </div>
+    <div style="text-align:right">
+      <div class="pill" id="silkPill">SILK: 0</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:3px" id="scoreLine">INDEX: 0.0</div>
+    </div>
+  </div>
+
+  <div class="banner" id="eventBanner"></div>
+  <div class="riot-banner" id="riotBanner">
+    <div><b>CIVIC RIOT!</b><div style="font-size:11px">DEM &lt; 25: Keyboard actions may misfire!</div></div>
+    <button class="reform" onclick="sendCmd({type:'CivicReform', player_id: pid})">REFORM (20 SILK)</button>
+  </div>
+
+  <div class="grid4">
+    <div class="stat"><div class="lbl">DEM</div><div class="val" id="vDem">60</div><div class="bar"><div id="bDem" style="background:var(--teal)"></div></div></div>
+    <div class="stat"><div class="lbl">HDI</div><div class="val" id="vHdi">40</div><div class="bar"><div id="bHdi" style="background:var(--brass)"></div></div></div>
+    <div class="stat"><div class="lbl">GCI</div><div class="val" id="vGci">55</div><div class="bar"><div id="bGci" style="background:var(--sky)"></div></div></div>
+    <div class="stat"><div class="lbl">STB</div><div class="val" id="vStb">78</div><div class="bar"><div id="bStb" style="background:#c58aff"></div></div></div>
+  </div>
+
+  <div class="obj-card">
+    <div class="obj-title" id="objTitle">Personal Objective</div>
+    <div class="obj-desc" id="objDesc">Waiting for match...</div>
+    <div class="obj-meta"><span id="objProg">0 / 0</span><span id="objRewards"></span></div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" id="tabTree" onclick="setTab('tree')">ABILITY TREE</div>
+    <div class="tab" id="tabStock" onclick="setTab('stock')">STOCKPILE</div>
+    <div class="tab" id="tabForge" onclick="setTab('forge')">CONSUMABLES</div>
+  </div>
+
+  <div id="paneTree"></div>
+  <div id="paneStock" class="hidden"></div>
+  <div id="paneForge" class="hidden"></div>
+
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const pid = Math.max(0, Math.min(3, parseInt(params.get('p') || '0', 10)));
+  let activeTab = 'tree';
+  let latest = null;
+  let ws = null;
+
+  function setTab(t) {
+    activeTab = t;
+    ['tree','stock','forge'].forEach(k => {
+      document.getElementById('tab' + k[0].toUpperCase() + k.slice(1)).classList.toggle('active', k === t);
+      document.getElementById('pane' + k[0].toUpperCase() + k.slice(1)).classList.toggle('hidden', k !== t);
+    });
+    if (latest) render(latest);
+  }
+
+  function sendCmd(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
+  }
+
+  function connect() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws/${pid}`);
+    ws.onmessage = (ev) => {
+      latest = JSON.parse(ev.data);
+      render(latest);
+    };
+    ws.onclose = () => {
+      document.getElementById('epochLine').textContent = 'Reconnecting...';
+      setTimeout(connect, 1200);
+    };
+  }
+
+  function fmtDelta(lbl, v) {
+    if (!v) return '';
+    return `${v > 0 ? '+' : ''}${v} ${lbl} `;
+  }
+
+  function render(s) {
+    const rgb = `rgb(${s.color[0]},${s.color[1]},${s.color[2]})`;
+    const pt = document.getElementById('playerTitle');
+    pt.textContent = `P${s.player_id + 1} · ${s.player_name}`;
+    pt.style.color = rgb;
+    document.getElementById('epochLine').textContent = `${s.phase} · ${s.epoch_phase} (BEAT ${s.epoch_beat})`;
+    document.getElementById('silkPill').textContent = `SILK: ${Math.floor(s.silk)}`;
+    document.getElementById('scoreLine').textContent = `ASCENSION: ${s.composite_score.toFixed(1)} / 88`;
+
+    const c = s.civic;
+    document.getElementById('vDem').textContent = Math.round(c.democracy);
+    document.getElementById('vHdi').textContent = Math.round(c.hdi);
+    document.getElementById('vGci').textContent = Math.round(c.good_realm);
+    document.getElementById('vStb').textContent = Math.round(c.stability);
+    document.getElementById('bDem').style.width = `${c.democracy}%`;
+    document.getElementById('bDem').style.background = c.in_riot ? '#ff3d52' : 'var(--teal)';
+    document.getElementById('bHdi').style.width = `${c.hdi}%`;
+    document.getElementById('bGci').style.width = `${c.good_realm}%`;
+    document.getElementById('bStb').style.width = `${c.stability}%`;
+
+    document.getElementById('riotBanner').classList.toggle('show', c.in_riot);
+
+    const eb = document.getElementById('eventBanner');
+    if (s.greater_event) {
+      eb.classList.add('show');
+      eb.innerHTML = `<b>${s.greater_event.kind}</b> (${Math.ceil(s.greater_event.time_left)}s) — Progress: ${Math.floor(s.greater_event.progress)} / ${Math.floor(s.greater_event.target)}`;
+    } else {
+      eb.classList.remove('show');
+    }
+
+    const o = s.objective;
+    document.getElementById('objTitle').textContent = `PRIVATE OBJECTIVE: ${o.title}`;
+    document.getElementById('objDesc').textContent = o.description;
+    document.getElementById('objProg').textContent = `Progress: ${o.progress} / ${o.target}`;
+    document.getElementById('objRewards').textContent =
+      `+${o.reward_silk} Silk | ${fmtDelta('HDI', o.delta_hdi)}${fmtDelta('DEM', o.delta_dem)}${fmtDelta('GCI', o.delta_gci)}`;
+
+    const unlocked = new Set(s.abilities.unlocked);
+
+    if (activeTab === 'tree') {
+      let html = '';
+      const groups = [
+        ['Visual Loom (Visible on Main Monitor)', 'VisualImmediate', 'vis', 'VISIBLE'],
+        ['Hidden Ledger (Secret Advantages)', 'HiddenStealth', 'hid', 'HIDDEN'],
+        ['Hidden Stockpile (Charge & Unleash All)', 'HiddenStockpile', 'stk', 'STOCKPILE'],
+      ];
+      for (const [title, vis, tagCls, tagLbl] of groups) {
+        html += `<div class="section-title">${title}</div>`;
+        for (const a of s.ability_catalog.filter(x => x.visibility === vis)) {
+          const isUnl = unlocked.has(a.id);
+          const reqOk = !a.requires || unlocked.has(a.requires);
+          const canBuy = !isUnl && reqOk && s.silk >= a.cost && s.phase === 'PLAYING';
+          const hidCls = vis !== 'VisualImmediate' ? 'hidden-card' : '';
+          html += `<div class="card ${isUnl ? 'unlocked' : ''} ${hidCls}">
+            <div class="card-top">
+              <div class="card-name">${a.name}</div>
+              <span class="tag ${tagCls}">${isUnl ? 'UNLOCKED' : tagLbl}</span>
+            </div>
+            <div class="card-desc">${a.description}</div>
+            ${isUnl ? '' : `<button ${canBuy ? '' : 'disabled'} onclick="sendCmd({type:'UnlockAbility',player_id:pid,ability:'${a.id}'})">${reqOk ? `UNLOCK (${a.cost} SILK)` : `REQUIRES ${a.requires}`}</button>`}
+          </div>`;
+        }
+      }
+      document.getElementById('paneTree').innerHTML = html;
+    }
+
+    if (activeTab === 'stock') {
+      const hasLantern = unlocked.has('SkyLanternFireworks');
+      const hasStar = unlocked.has('StarfallChoir');
+      let html = `<div class="section-title">Secretly Charged Salvos (Hidden From Rivals)</div>`;
+      html += `<div class="card hidden-card">
+        <div class="card-top"><div class="card-name">Sky-Lantern Fireworks</div><span class="tag stk">STACKS: ${s.abilities.lantern_stacks} / 5</span></div>
+        <div class="card-desc">${hasLantern ? 'Charging silently in the dark... Unleash all stacked firework lanterns at once!' : 'Unlock Sky-Lantern Fireworks in the Ability Tree first.'}</div>
+        <div class="bar" style="height:8px;margin-bottom:10px"><div style="width:${Math.round(s.abilities.lantern_charge_progress*100)}%;background:#ff8f44"></div></div>
+        <button class="unleash" ${hasLantern && s.abilities.lantern_stacks > 0 ? '' : 'disabled'} onclick="sendCmd({type:'UnleashLanterns',player_id:pid})">UNLEASH ALL (${s.abilities.lantern_stacks}x SALVO)</button>
+      </div>`;
+      html += `<div class="card hidden-card">
+        <div class="card-top"><div class="card-name">Starfall Choir</div><span class="tag stk">STACKS: ${s.abilities.starfall_stacks} / 5</span></div>
+        <div class="card-desc">${hasStar ? 'Charging celestial resonance... Unleash all stacks to haste pipes, lift HDI & shock rivals!' : 'Unlock Starfall Choir in the Ability Tree first.'}</div>
+        <div class="bar" style="height:8px;margin-bottom:10px"><div style="width:${Math.round(s.abilities.starfall_charge_progress*100)}%;background:var(--sky)"></div></div>
+        <button class="unleash" ${hasStar && s.abilities.starfall_stacks > 0 ? '' : 'disabled'} onclick="sendCmd({type:'UnleashStarfall',player_id:pid})">UNLEASH ALL (${s.abilities.starfall_stacks}x CHOIR)</button>
+      </div>`;
+      document.getElementById('paneStock').innerHTML = html;
+    }
+
+    if (activeTab === 'forge') {
+      let html = `<div class="section-title">Loaded in Your Keyboard Throw Slot (Press C / RShift)</div>`;
+      html += `<div class="slot-row">`;
+      if (s.abilities.consumables.length === 0) {
+        html += `<div class="slot-chip" style="color:var(--muted)">Empty — Forge below!</div>`;
+      } else {
+        for (const k of s.abilities.consumables) {
+          html += `<div class="slot-chip">${k}</div>`;
+        }
+      }
+      html += `</div><div class="section-title">Forge Tactical Consumables</div>`;
+      for (const item of s.consumable_catalog) {
+        const canBuy = s.silk >= item.cost && s.abilities.consumables.length < 4 && s.phase === 'PLAYING';
+        html += `<div class="card">
+          <div class="card-top"><div class="card-name">${item.name}</div><span class="tag vis">${item.cost} SILK</span></div>
+          <div class="card-desc">${item.description}</div>
+          <button ${canBuy ? '' : 'disabled'} onclick="sendCmd({type:'BuyConsumable',player_id:pid,kind:'${item.kind}'})">FORGE TO KEYBOARD SLOT</button>
+        </div>`;
+      }
+      document.getElementById('paneForge').innerHTML = html;
+    }
+  }
+
+  connect();
+</script>
+</body>
+</html>
