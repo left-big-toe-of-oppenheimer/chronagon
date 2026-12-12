@@ -15,25 +15,59 @@ use sdl3::render::{BlendMode, Canvas, FPoint, FRect, Texture, TextureCreator};
 use sdl3::surface::Surface;
 use sdl3::video::{Window, WindowContext};
 
+pub struct SpriteSheet {
+    pub tex: Texture,
+    pub frame_w: f32,
+    pub frame_h: f32,
+}
+
+impl SpriteSheet {
+    pub fn load(
+        tc: &TextureCreator<WindowContext>,
+        path: &str,
+        cols: u32,
+        rows: u32,
+    ) -> Result<Self, String> {
+        let (tex, w, h) = load_png_texture(tc, path)?;
+        Ok(Self {
+            tex,
+            frame_w: (w / cols.max(1)) as f32,
+            frame_h: (h / rows.max(1)) as f32,
+        })
+    }
+
+    pub fn frame_rect(&self, col: usize, row: usize) -> FRect {
+        FRect::new(
+            col as f32 * self.frame_w,
+            row as f32 * self.frame_h,
+            self.frame_w,
+            self.frame_h,
+        )
+    }
+}
+
 pub struct SpriteAssets {
-    pub weavers: Texture,
-    pub units: Texture,
-    pub structures: Texture,
-    pub warden: Texture,
+    pub weavers: SpriteSheet,
+    pub units: SpriteSheet,
+    pub structures: SpriteSheet,
+    pub warden: SpriteSheet,
 }
 
 impl SpriteAssets {
     pub fn load(tc: &TextureCreator<WindowContext>) -> Result<Self, String> {
         Ok(Self {
-            weavers: load_png_texture(tc, "assets/sprites/weavers.png")?,
-            units: load_png_texture(tc, "assets/sprites/units.png")?,
-            structures: load_png_texture(tc, "assets/sprites/structures.png")?,
-            warden: load_png_texture(tc, "assets/sprites/warden.png")?,
+            weavers: SpriteSheet::load(tc, "assets/sprites/weavers.png", 4, 1)?,
+            units: SpriteSheet::load(tc, "assets/sprites/units.png", 4, 4)?,
+            structures: SpriteSheet::load(tc, "assets/sprites/structures.png", 6, 1)?,
+            warden: SpriteSheet::load(tc, "assets/sprites/warden.png", 2, 1)?,
         })
     }
 }
 
-fn load_png_texture(tc: &TextureCreator<WindowContext>, path: &str) -> Result<Texture, String> {
+fn load_png_texture(
+    tc: &TextureCreator<WindowContext>,
+    path: &str,
+) -> Result<(Texture, u32, u32), String> {
     let img = image::open(path)
         .map_err(|e| format!("Failed to open {}: {}", path, e))?
         .to_rgba8();
@@ -45,7 +79,7 @@ fn load_png_texture(tc: &TextureCreator<WindowContext>, path: &str) -> Result<Te
         .create_texture_from_surface(&surf)
         .map_err(|e| format!("Texture error {}: {}", path, e))?;
     tex.set_blend_mode(BlendMode::Blend);
-    Ok(tex)
+    Ok((tex, w, h))
 }
 
 pub struct Renderer {
@@ -227,10 +261,10 @@ impl Renderer {
             );
 
             // Preview Weaver sprite
-            let frame = ((self.time * 4.0) as i32 % 4) as f32;
-            let src = FRect::new(frame * 64.0, 0.0, 64.0, 64.0);
-            let dst = FRect::new(x + card_w * 0.5 - 30.0, y0 + 474.0, 60.0, 60.0);
-            let _ = canvas.copy(&self.sprites.weavers, Some(src), Some(dst));
+            let frame = (self.time * 4.0) as usize % 4;
+            let src = self.sprites.weavers.frame_rect(frame, 0);
+            let dst = FRect::new(x + card_w * 0.5 - 32.0, y0 + 470.0, 64.0, 64.0);
+            let _ = canvas.copy(&self.sprites.weavers.tex, Some(src), Some(dst));
         }
 
         // Bottom controls & Start CTA
@@ -476,9 +510,10 @@ impl Renderer {
                 );
             }
 
-            let src = FRect::new((tile_idx * 64) as f32, 0.0, 64.0, 64.0);
-            let dst = FRect::new(nx - 32.0, ny - 32.0, 64.0, 64.0);
-            let _ = canvas.copy(&self.sprites.structures, Some(src), Some(dst));
+            let src = self.sprites.structures.frame_rect(tile_idx, 0);
+            let size = if node.kind == NodeKind::CentralLoom { 84.0 } else { 68.0 };
+            let dst = FRect::new(nx - size * 0.5, ny - size * 0.5, size, size);
+            let _ = canvas.copy(&self.sprites.structures.tex, Some(src), Some(dst));
 
             draw_text_centered(
                 canvas,
@@ -495,7 +530,7 @@ impl Renderer {
             let oc = PLAYER_COLORS[npc.owner.min(3)];
             let ux = npc.x + sx;
             let uy = npc.y + sy;
-            let frame = ((npc.phase as usize) % 4) as f32;
+            let frame = (npc.phase as usize) % 4;
 
             if npc.rioting {
                 draw_ring(canvas, ux, uy, 17.0, Color::RGBA(255, 50, 68, 220));
@@ -508,33 +543,33 @@ impl Renderer {
             match npc.role {
                 NpcRole::Harvester => {
                     // Compact autonomous Harvester Weaver NPC!
-                    self.sprites.weavers.set_color_mod(
+                    self.sprites.weavers.tex.set_color_mod(
                         ((oc[0] as u16 + 255) / 2) as u8,
                         ((oc[1] as u16 + 255) / 2) as u8,
                         ((oc[2] as u16 + 255) / 2) as u8,
                     );
-                    let src = FRect::new(frame * 64.0, 0.0, 64.0, 64.0);
-                    let dst = FRect::new(ux - 18.0, uy - 22.0, 36.0, 36.0);
-                    let _ = canvas.copy(&self.sprites.weavers, Some(src), Some(dst));
-                    self.sprites.weavers.set_color_mod(255, 255, 255);
+                    let src = self.sprites.weavers.frame_rect(frame, 0);
+                    let dst = FRect::new(ux - 22.0, uy - 26.0, 44.0, 44.0);
+                    let _ = canvas.copy(&self.sprites.weavers.tex, Some(src), Some(dst));
+                    self.sprites.weavers.tex.set_color_mod(255, 255, 255);
 
                     // Visible glowing Silk bundle when carrying harvested resources!
                     if npc.carrying_silk > 0.1 {
                         canvas.set_draw_color(Color::RGB(255, 226, 115));
-                        let _ = canvas.fill_rect(FRect::new(ux - 4.0, uy - 24.0, 8.0, 8.0));
+                        let _ = canvas.fill_rect(FRect::new(ux - 4.0, uy - 28.0, 8.0, 8.0));
                     }
                 }
                 _ => {
                     let row = match npc.role {
-                        NpcRole::Courier => 0.0,
-                        NpcRole::IronGolem => 1.0,
-                        NpcRole::PulseSpark => 2.0,
-                        NpcRole::SkyLantern => 3.0,
-                        NpcRole::Harvester => 0.0,
+                        NpcRole::Courier => 0,
+                        NpcRole::IronGolem => 1,
+                        NpcRole::PulseSpark => 2,
+                        NpcRole::SkyLantern => 3,
+                        NpcRole::Harvester => 0,
                     };
-                    let src = FRect::new(frame * 48.0, row * 48.0, 48.0, 48.0);
-                    let dst = FRect::new(ux - 22.0, uy - 22.0, 44.0, 44.0);
-                    let _ = canvas.copy(&self.sprites.units, Some(src), Some(dst));
+                    let src = self.sprites.units.frame_rect(frame, row);
+                    let dst = FRect::new(ux - 24.0, uy - 24.0, 48.0, 48.0);
+                    let _ = canvas.copy(&self.sprites.units.tex, Some(src), Some(dst));
                 }
             }
         }
@@ -542,12 +577,12 @@ impl Renderer {
         // 8. Gilded Warden Boss Sprite (if active!)
         if let Some(ev) = &sim.greater_event {
             if ev.kind == GreaterEventKind::GildedWarden {
-                let wf = ((self.time * 3.0) as usize % 2) as f32;
+                let wf = (self.time * 3.0) as usize % 2;
                 let wx = ev.warden_x + sx;
                 let wy = ev.warden_y + sy;
-                let src = FRect::new(wf * 128.0, 0.0, 128.0, 128.0);
-                let dst = FRect::new(wx - 64.0, wy - 64.0, 128.0, 128.0);
-                let _ = canvas.copy(&self.sprites.warden, Some(src), Some(dst));
+                let src = self.sprites.warden.frame_rect(wf, 0);
+                let dst = FRect::new(wx - 68.0, wy - 68.0, 136.0, 136.0);
+                let _ = canvas.copy(&self.sprites.warden.tex, Some(src), Some(dst));
                 draw_text_centered(
                     canvas,
                     &format!("GILDED WARDEN {:.0}%", (1.0 - ev.progress / ev.target) * 100.0),
