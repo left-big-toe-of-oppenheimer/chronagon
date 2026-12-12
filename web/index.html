@@ -3,151 +3,680 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-<title>CHRONAGON — Phone Console</title>
+<title>CHRONAGON — Solarpunk Companion</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;500;700&family=Syne:wght@500;700&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #0e0b14;
-    --panel: #191423;
-    --panel2: #221b30;
-    --border: #4a3b5c;
-    --brass: #d9a752;
-    --ivory: #f2ead8;
-    --crimson: #e8445c;
-    --teal: #4cd6a8;
-    --sky: #70c8ff;
-    --muted: #9c92ad;
+    --bg-cream: #F7F2E4;
+    --bg-warm: #EBDDBA;
+    --card: #FCF9F1;
+    --card-soft: #F2ECDC;
+    --border: #C8D3C2;
+    --border-soft: #DCE3D6;
+    --earth: #2F422C;
+    --moss: #647760;
+    --green: #2D8A4E;
+    --leaf: #7BC67A;
+    --gold: #E0A82E;
+    --gold-bright: #F7C948;
+    --terracotta: #CA5815;
+    --sky: #3A7BD5;
+    --shadow: 0 4px 18px rgba(47, 66, 44, 0.06);
   }
+
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
   body {
-    margin: 0; padding: 12px;
-    background: radial-gradient(circle at top, #1d162a, var(--bg) 70%);
-    color: var(--ivory);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+    padding: 12px 12px 24px;
+    background: linear-gradient(168deg, var(--bg-cream) 0%, #F4ECDA 52%, var(--bg-warm) 100%);
+    color: var(--earth);
+    font-family: 'Manrope', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-weight: 500;
     min-height: 100vh;
+    line-height: 1.4;
   }
+
+  .app {
+    max-width: 480px;
+    margin: 0 auto;
+  }
+
+  /* Header */
   .header {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 10px 14px; border-radius: 12px;
-    background: var(--panel); border: 1px solid var(--brass);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
     margin-bottom: 10px;
   }
-  .title { font-weight: 800; letter-spacing: 1.5px; font-size: 16px; color: var(--brass); }
-  .pill {
-    padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 13px;
-    background: rgba(217,167,82,0.18); border: 1px solid var(--brass);
+  .identity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
   }
+  .polity-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--green);
+    border: 2px solid var(--card);
+    box-shadow: 0 0 0 1.5px var(--border);
+  }
+  .title {
+    font-family: 'Syne', Georgia, serif;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    font-size: 16px;
+    color: var(--earth);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .subline {
+    font-size: 11px;
+    color: var(--moss);
+    font-weight: 500;
+    margin-top: 1px;
+  }
+  .res-col { text-align: right; flex-shrink: 0; }
+  .pill {
+    display: inline-block;
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-family: 'Syne', Georgia, serif;
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 0.4px;
+    background: rgba(247, 201, 72, 0.28);
+    color: var(--earth);
+    border: 1px solid rgba(224, 168, 46, 0.6);
+  }
+  .score-line {
+    font-size: 11px;
+    color: var(--moss);
+    margin-top: 3px;
+    font-weight: 700;
+  }
+
+  /* Alert Banners */
   .banner {
-    padding: 10px 12px; border-radius: 10px; margin-bottom: 10px;
-    background: rgba(232, 68, 92, 0.22); border: 1px solid var(--crimson);
-    font-size: 13px; display: none;
+    padding: 10px 13px;
+    border-radius: 12px;
+    margin-bottom: 10px;
+    background: rgba(58, 123, 213, 0.1);
+    border: 1px solid rgba(58, 123, 213, 0.35);
+    color: var(--earth);
+    font-size: 12px;
+    display: none;
   }
   .banner.show { display: block; }
+
   .riot-banner {
-    padding: 10px 12px; border-radius: 10px; margin-bottom: 10px;
-    background: rgba(255, 45, 65, 0.3); border: 2px solid #ff4558;
-    display: none; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 10px 13px;
+    border-radius: 12px;
+    margin-bottom: 10px;
+    background: rgba(202, 88, 21, 0.12);
+    border: 1.5px solid var(--terracotta);
+    color: var(--earth);
+    display: none;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
   }
   .riot-banner.show { display: flex; }
+  .riot-banner b { color: var(--terracotta); font-family: 'Syne', Georgia, serif; }
+
+  /* Civic 4-stat bar */
   .grid4 {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 7px;
+    margin-bottom: 10px;
   }
   .stat {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    padding: 8px 6px; text-align: center;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 8px 6px 9px;
+    text-align: center;
+    box-shadow: 0 2px 8px rgba(47, 66, 44, 0.04);
   }
-  .stat .lbl { font-size: 10px; color: var(--muted); letter-spacing: 1px; }
-  .stat .val { font-size: 17px; font-weight: 800; margin-top: 2px; }
-  .bar { height: 5px; background: #2c233c; border-radius: 4px; overflow: hidden; margin-top: 5px; }
-  .bar > div { height: 100%; transition: width 0.2s; }
+  .stat .lbl {
+    font-size: 10px;
+    color: var(--moss);
+    letter-spacing: 0.9px;
+    font-weight: 700;
+  }
+  .stat .val {
+    font-family: 'Syne', Georgia, serif;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--earth);
+    margin-top: 1px;
+  }
+  .bar {
+    height: 5px;
+    background: #E6E2D3;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 5px;
+  }
+  .bar > div {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.25s ease;
+  }
+
+  /* Objective Card */
   .obj-card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    padding: 10px 12px; margin-bottom: 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-left: 3.5px solid var(--gold);
+    border-radius: 13px;
+    padding: 10px 13px;
+    margin-bottom: 11px;
+    box-shadow: 0 2px 8px rgba(47, 66, 44, 0.04);
   }
-  .obj-title { font-size: 13px; font-weight: 700; color: var(--brass); }
-  .obj-desc { font-size: 12px; color: var(--ivory); margin: 4px 0; }
-  .obj-meta { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
-  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+  .obj-title {
+    font-family: 'Syne', Georgia, serif;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--green);
+    letter-spacing: 0.4px;
+  }
+  .obj-desc {
+    font-size: 12px;
+    color: var(--earth);
+    margin: 3px 0 5px;
+    font-weight: 500;
+  }
+  .obj-meta {
+    font-size: 11px;
+    color: var(--moss);
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* Segmented Tabs */
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    padding: 4px;
+    background: rgba(200, 211, 194, 0.35);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    margin-bottom: 11px;
+  }
   .tab {
-    padding: 10px 6px; border-radius: 10px; border: 1px solid var(--border);
-    background: var(--panel); color: var(--muted); font-weight: 700; font-size: 12px;
-    text-align: center; cursor: pointer;
+    padding: 9px 6px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--moss);
+    font-family: 'Syne', Georgia, serif;
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.6px;
+    text-align: center;
+    cursor: pointer;
+    transition: background 0.18s, color 0.18s, box-shadow 0.18s;
   }
-  .tab.active { background: var(--panel2); color: var(--brass); border-color: var(--brass); }
+  .tab.active {
+    background: var(--card);
+    color: var(--earth);
+    border-color: var(--border);
+    box-shadow: 0 2px 8px rgba(47, 66, 44, 0.08);
+  }
+
+  /* Interactive Botanical Ability Tree */
+  .tree-wrap {
+    background: radial-gradient(circle at 50% 8%, #FFFDF6 0%, var(--card) 58%, #F2EBDA 100%);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 8px 6px 4px;
+    box-shadow: var(--shadow);
+    margin-bottom: 10px;
+    overflow: hidden;
+  }
+  .tree-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  /* Branch Connectors */
+  .tree-edge {
+    fill: none;
+    stroke-linecap: round;
+    transition: stroke 0.25s ease, stroke-width 0.25s ease, opacity 0.25s ease;
+  }
+  .tree-edge.locked {
+    stroke: #C2CBB9;
+    stroke-width: 2.2;
+    stroke-dasharray: 5 5;
+    opacity: 0.85;
+  }
+  .tree-edge.available {
+    stroke: #8DAE85;
+    stroke-width: 2.8;
+    stroke-dasharray: none;
+  }
+  .tree-edge.unlocked-vis {
+    stroke: var(--gold);
+    stroke-width: 3.6;
+  }
+  .tree-edge.unlocked-hid {
+    stroke: var(--green);
+    stroke-width: 3.6;
+  }
+  .tree-edge.unlocked-stk {
+    stroke: var(--sky);
+    stroke-width: 3.6;
+  }
+
+  /* Tree Nodes */
+  .tree-node { cursor: pointer; }
+  .tree-node .node-circle {
+    transition: fill 0.22s ease, stroke 0.22s ease, stroke-width 0.22s ease;
+  }
+  .tree-node .node-icon {
+    transition: stroke 0.22s ease, fill 0.22s ease;
+  }
+  .tree-node .node-sel-ring {
+    fill: none;
+    stroke: var(--terracotta);
+    stroke-width: 2.4;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+  }
+  .tree-node.is-selected .node-sel-ring { opacity: 1; }
+
+  .tree-node .node-pulse-ring {
+    fill: none;
+    stroke: var(--green);
+    stroke-width: 2;
+    opacity: 0;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .tree-node.is-affordable .node-pulse-ring {
+    opacity: 1;
+    animation: solarpunkPulse 2.1s ease-out infinite;
+  }
+  @keyframes solarpunkPulse {
+    0% { transform: scale(1); opacity: 0.72; }
+    70% { transform: scale(1.32); opacity: 0; }
+    100% { transform: scale(1.32); opacity: 0; }
+  }
+
+  .tree-node .node-label {
+    font-family: 'Manrope', sans-serif;
+    font-size: 9.8px;
+    font-weight: 700;
+    fill: var(--earth);
+    text-anchor: middle;
+    pointer-events: none;
+  }
+  .tree-node.is-locked .node-label { fill: var(--moss); }
+
+  .branch-hdr {
+    font-family: 'Syne', Georgia, serif;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-anchor: middle;
+  }
+
+  /* Stationary Node Inspector Card */
+  .inspector {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 13px 14px;
+    box-shadow: var(--shadow);
+    margin-bottom: 12px;
+  }
+  .insp-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .insp-name {
+    font-family: 'Syne', Georgia, serif;
+    font-weight: 700;
+    font-size: 16px;
+    color: var(--earth);
+  }
+  .insp-badges {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .insp-desc {
+    font-size: 12.5px;
+    color: var(--moss);
+    margin: 7px 0 9px;
+    line-height: 1.42;
+  }
+  .delta-row {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 11px;
+  }
+  .delta-chip {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    color: var(--earth);
+  }
+  .delta-chip.pos {
+    background: rgba(45, 138, 78, 0.11);
+    border-color: rgba(45, 138, 78, 0.35);
+    color: var(--green);
+  }
+  .delta-chip.neg {
+    background: rgba(202, 88, 21, 0.1);
+    border-color: rgba(202, 88, 21, 0.35);
+    color: var(--terracotta);
+  }
+
+  /* Cards for Stockpile & Forge */
   .section-title {
-    font-size: 11px; text-transform: uppercase; letter-spacing: 1.4px;
-    color: var(--muted); margin: 12px 2px 6px;
+    font-family: 'Syne', Georgia, serif;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: var(--moss);
+    margin: 8px 3px 7px;
   }
   .card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-    padding: 12px; margin-bottom: 8px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    padding: 13px 14px;
+    margin-bottom: 9px;
+    box-shadow: 0 2px 10px rgba(47, 66, 44, 0.04);
   }
-  .card.unlocked { border-color: var(--teal); background: rgba(76, 214, 168, 0.08); }
-  .card.hidden-card { border-style: dashed; border-color: #9e6bff; }
-  .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .card-name { font-weight: 700; font-size: 14px; }
+  .card.hidden-card {
+    border-style: dashed;
+    border-color: #9BB09A;
+  }
+  .card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .card-name {
+    font-family: 'Syne', Georgia, serif;
+    font-weight: 700;
+    font-size: 14.5px;
+    color: var(--earth);
+  }
+  .card-desc {
+    font-size: 12px;
+    color: var(--moss);
+    margin: 6px 0 10px;
+    line-height: 1.4;
+  }
+
+  /* Tags */
   .tag {
-    font-size: 10px; padding: 2px 7px; border-radius: 999px; font-weight: 700;
-    background: #2c233c; color: var(--ivory);
+    font-size: 10px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    background: var(--card-soft);
+    color: var(--earth);
+    border: 1px solid var(--border);
+    white-space: nowrap;
   }
-  .tag.vis { background: rgba(217,167,82,0.22); color: var(--brass); }
-  .tag.hid { background: rgba(158,107,255,0.25); color: #d3b8ff; }
-  .tag.stk { background: rgba(232,68,92,0.25); color: #ff9aa8; }
-  .card-desc { font-size: 12px; color: var(--muted); margin: 6px 0 10px; line-height: 1.35; }
+  .tag.vis {
+    background: rgba(247, 201, 72, 0.28);
+    border-color: rgba(224, 168, 46, 0.65);
+    color: #7A5407;
+  }
+  .tag.hid {
+    background: rgba(47, 66, 44, 0.1);
+    border-color: rgba(47, 66, 44, 0.28);
+    color: var(--earth);
+  }
+  .tag.stk {
+    background: rgba(58, 123, 213, 0.13);
+    border-color: rgba(58, 123, 213, 0.4);
+    color: #2457A0;
+  }
+  .tag.done {
+    background: rgba(45, 138, 78, 0.15);
+    border-color: rgba(45, 138, 78, 0.45);
+    color: var(--green);
+  }
+
+  /* Buttons */
   button {
-    width: 100%; padding: 10px 12px; border-radius: 9px; border: none;
-    font-weight: 800; font-size: 13px; cursor: pointer;
-    background: linear-gradient(135deg, #c9923d, #e4b862); color: #16101e;
+    width: 100%;
+    padding: 11px 14px;
+    border-radius: 11px;
+    border: none;
+    font-family: 'Syne', Georgia, serif;
+    font-weight: 700;
+    font-size: 12.5px;
+    letter-spacing: 0.5px;
+    cursor: pointer;
+    background: linear-gradient(135deg, var(--green), #3A9E5C);
+    color: #FCF9F1;
+    box-shadow: 0 3px 10px rgba(45, 138, 78, 0.22);
+    transition: transform 0.1s ease, opacity 0.18s ease;
   }
-  button:disabled { opacity: 0.38; cursor: not-allowed; }
+  button:active:not(:disabled) { transform: scale(0.985); }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    box-shadow: none;
+    background: #D7DDD1;
+    color: var(--moss);
+  }
+  button.btn-unlocked {
+    background: rgba(45, 138, 78, 0.14);
+    color: var(--green);
+    border: 1px solid rgba(45, 138, 78, 0.35);
+    opacity: 1;
+    box-shadow: none;
+  }
   button.unleash {
-    background: linear-gradient(135deg, #e8445c, #ff8f44); color: #fff;
-    font-size: 15px; padding: 13px; letter-spacing: 1px;
+    background: linear-gradient(135deg, var(--terracotta), var(--gold));
+    color: #FCF9F1;
+    font-size: 13.5px;
+    padding: 13px;
+    letter-spacing: 0.8px;
+    box-shadow: 0 4px 12px rgba(202, 88, 21, 0.25);
   }
   button.reform {
-    width: auto; padding: 7px 10px; font-size: 11px;
-    background: var(--teal); color: #0c1714;
+    width: auto;
+    padding: 7px 11px;
+    font-size: 11px;
+    background: var(--green);
+    color: #FCF9F1;
+    flex-shrink: 0;
   }
-  .slot-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+
+  /* Forge Slots */
+  .slot-row {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
   .slot-chip {
-    padding: 6px 10px; border-radius: 8px; background: var(--panel2);
-    border: 1px solid var(--brass); font-size: 12px; font-weight: 700;
+    padding: 6px 11px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--gold);
+    color: var(--earth);
+    font-size: 12px;
+    font-weight: 700;
   }
+
+  /* Remote Keyboard Bar (calm, compact) */
   .kb-bar {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    padding: 9px 12px; margin-bottom: 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 13px;
+    margin-top: 12px;
+    box-shadow: 0 2px 8px rgba(47, 66, 44, 0.04);
   }
-  .kb-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .kb-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .kb-title {
+    font-family: 'Syne', Georgia, serif;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--sky);
+    letter-spacing: 0.5px;
+  }
+  .kb-hint {
+    font-size: 11px;
+    color: var(--moss);
+  }
   .kb-btn {
-    width: auto; padding: 6px 10px; font-size: 11px; border-radius: 8px;
-    background: #2c233c; color: var(--ivory); border: 1px solid var(--border);
+    width: auto;
+    padding: 6px 11px;
+    font-size: 11px;
+    border-radius: 9px;
+    background: var(--card-soft);
+    color: var(--earth);
+    border: 1px solid var(--border);
+    box-shadow: none;
+    flex-shrink: 0;
   }
-  .kb-btn.on { background: var(--teal); color: #0b1814; border-color: var(--teal); }
-  .kb-keys { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+  .kb-btn.on {
+    background: var(--green);
+    color: #FCF9F1;
+    border-color: var(--green);
+  }
+  .kb-keys {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin-top: 9px;
+  }
   .keycap {
-    padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 700;
-    background: #251e34; border: 1px solid var(--border); color: var(--muted);
+    padding: 4px 8px;
+    border-radius: 7px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    color: var(--moss);
   }
-  .keycap.lit { background: var(--brass); color: #16101e; border-color: #ffe39e; }
+  .keycap.lit {
+    background: var(--gold-bright);
+    color: var(--earth);
+    border-color: var(--gold);
+  }
+
   .hidden { display: none; }
 </style>
 </head>
 <body>
+<div class="app">
   <div class="header">
-    <div>
-      <div class="title" id="playerTitle">CHRONAGON</div>
-      <div style="font-size:11px;color:var(--muted)" id="epochLine">Connecting...</div>
+    <div class="identity">
+      <span class="polity-dot" id="polityDot"></span>
+      <div style="min-width:0">
+        <div class="title" id="playerTitle">CHRONAGON</div>
+        <div class="subline" id="epochLine">Connecting...</div>
+      </div>
     </div>
-    <div style="text-align:right">
+    <div class="res-col">
       <div class="pill" id="silkPill">SILK: 0</div>
-      <div style="font-size:11px;color:var(--muted);margin-top:3px" id="scoreLine">INDEX: 0.0</div>
+      <div class="score-line" id="scoreLine">ASCENSION: 0.0 / 88</div>
     </div>
   </div>
 
+  <div class="banner" id="eventBanner"></div>
+  <div class="riot-banner" id="riotBanner">
+    <div>
+      <b>CIVIC RIOT</b>
+      <div style="font-size:11px;color:var(--moss)">DEM &lt; 25 — Keyboard actions may misfire</div>
+    </div>
+    <button class="reform" onclick="sendCmd({type:'CivicReform', player_id: pid})">REFORM (20)</button>
+  </div>
+
+  <div class="grid4">
+    <div class="stat"><div class="lbl">DEM</div><div class="val" id="vDem">60</div><div class="bar"><div id="bDem" style="background:var(--green)"></div></div></div>
+    <div class="stat"><div class="lbl">HDI</div><div class="val" id="vHdi">40</div><div class="bar"><div id="bHdi" style="background:var(--gold)"></div></div></div>
+    <div class="stat"><div class="lbl">GCI</div><div class="val" id="vGci">55</div><div class="bar"><div id="bGci" style="background:var(--sky)"></div></div></div>
+    <div class="stat"><div class="lbl">STB</div><div class="val" id="vStb">78</div><div class="bar"><div id="bStb" style="background:var(--leaf)"></div></div></div>
+  </div>
+
+  <div class="obj-card">
+    <div class="obj-title" id="objTitle">PERSONAL OBJECTIVE</div>
+    <div class="obj-desc" id="objDesc">Waiting for match...</div>
+    <div class="obj-meta"><span id="objProg">0 / 0</span><span id="objRewards"></span></div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" id="tabTree" onclick="setTab('tree')">TREE</div>
+    <div class="tab" id="tabStock" onclick="setTab('stock')">STOCKPILE</div>
+    <div class="tab" id="tabForge" onclick="setTab('forge')">FORGE</div>
+  </div>
+
+  <!-- Pane 1: Interactive Botanical Branching Ability Tree + Stationary Inspector -->
+  <div id="paneTree">
+    <div class="tree-wrap">
+      <svg id="abilityTreeSvg" class="tree-svg" viewBox="0 0 420 376" role="img" aria-label="Interactive Branching Ability Tree"></svg>
+    </div>
+    <div class="inspector" id="nodeInspector">
+      <div class="insp-top">
+        <div class="insp-name" id="inspName">Gilded Conduits</div>
+        <div class="insp-badges" id="inspBadges"></div>
+      </div>
+      <div class="insp-desc" id="inspDesc">Select any botanical node above to inspect its civic effects and unlock it.</div>
+      <div class="delta-row" id="inspDeltas"></div>
+      <button id="inspBtn" disabled>WAITING FOR MATCH</button>
+    </div>
+  </div>
+
+  <!-- Pane 2: Hidden Stockpile -->
+  <div id="paneStock" class="hidden"></div>
+
+  <!-- Pane 3: Consumable Forge -->
+  <div id="paneForge" class="hidden"></div>
+
+  <!-- Remote Laptop Keyboard -->
   <div class="kb-bar">
     <div class="kb-top">
       <div>
-        <div style="font-size:12px;font-weight:800;color:var(--sky)">REMOTE LAPTOP KEYBOARD</div>
-        <div style="font-size:11px;color:var(--muted)" id="kbHint">Use this laptop's WASD + Space/R/Q/E/C over Wi-Fi / LAN / BT</div>
+        <div class="kb-title">REMOTE KEYBOARD</div>
+        <div class="kb-hint" id="kbHint">WASD + Space / R / Q / E / C over Wi-Fi or LAN</div>
       </div>
       <button class="kb-btn" id="kbToggleBtn" onclick="toggleKbMode()">KB: OFF</button>
     </div>
@@ -163,35 +692,7 @@
       <span class="keycap" id="kcThrow">C: THROW</span>
     </div>
   </div>
-
-  <div class="banner" id="eventBanner"></div>
-  <div class="riot-banner" id="riotBanner">
-    <div><b>CIVIC RIOT!</b><div style="font-size:11px">DEM &lt; 25: Keyboard actions may misfire!</div></div>
-    <button class="reform" onclick="sendCmd({type:'CivicReform', player_id: pid})">REFORM (20 SILK)</button>
-  </div>
-
-  <div class="grid4">
-    <div class="stat"><div class="lbl">DEM</div><div class="val" id="vDem">60</div><div class="bar"><div id="bDem" style="background:var(--teal)"></div></div></div>
-    <div class="stat"><div class="lbl">HDI</div><div class="val" id="vHdi">40</div><div class="bar"><div id="bHdi" style="background:var(--brass)"></div></div></div>
-    <div class="stat"><div class="lbl">GCI</div><div class="val" id="vGci">55</div><div class="bar"><div id="bGci" style="background:var(--sky)"></div></div></div>
-    <div class="stat"><div class="lbl">STB</div><div class="val" id="vStb">78</div><div class="bar"><div id="bStb" style="background:#c58aff"></div></div></div>
-  </div>
-
-  <div class="obj-card">
-    <div class="obj-title" id="objTitle">Personal Objective</div>
-    <div class="obj-desc" id="objDesc">Waiting for match...</div>
-    <div class="obj-meta"><span id="objProg">0 / 0</span><span id="objRewards"></span></div>
-  </div>
-
-  <div class="tabs">
-    <div class="tab active" id="tabTree" onclick="setTab('tree')">ABILITY TREE</div>
-    <div class="tab" id="tabStock" onclick="setTab('stock')">STOCKPILE</div>
-    <div class="tab" id="tabForge" onclick="setTab('forge')">CONSUMABLES</div>
-  </div>
-
-  <div id="paneTree"></div>
-  <div id="paneStock" class="hidden"></div>
-  <div id="paneForge" class="hidden"></div>
+</div>
 
 <script>
   const params = new URLSearchParams(window.location.search);
@@ -199,10 +700,378 @@
   let activeTab = 'tree';
   let latest = null;
   let ws = null;
+  let selectedAbilityId = 'GildedConduits';
+  let treeInitialized = false;
+  let lastStockKey = '';
+  let lastForgeKey = '';
+
+  const ROOT_POS = { x: 210, y: 326 };
+
+  // Botanical branching layout growing upward from the Polity Seed root
+  const TREE_NODES = [
+    // Left Branch — Visual Loom (Sunlit / Visible)
+    { id: 'GildedConduits',        x: 94,  y: 240, parent: 'ROOT',                  branch: 'vis', short: ['Gilded', 'Conduits'] },
+    { id: 'CivicLanterns',         x: 56,  y: 152, parent: 'GildedConduits',        branch: 'vis', short: ['Civic', 'Lanterns'] },
+    { id: 'TwinWeaveLoom',         x: 134, y: 152, parent: 'GildedConduits',        branch: 'vis', short: ['Twin-Weave', 'Loom'] },
+    { id: 'IronBastion',           x: 56,  y: 72,  parent: 'CivicLanterns',         branch: 'vis', short: ['Iron', 'Bastion'] },
+    // Center Branch — Hidden Ledger (Stealth / Roots)
+    { id: 'ClandestineExtraction', x: 242, y: 240, parent: 'ROOT',                  branch: 'hid', short: ['Clandestine', 'Extract'] },
+    { id: 'ShadowMobilization',    x: 206, y: 152, parent: 'ClandestineExtraction', branch: 'hid', short: ['Shadow', 'Mobilize'] },
+    { id: 'SilentReserves',        x: 282, y: 152, parent: 'ClandestineExtraction', branch: 'hid', short: ['Silent', 'Reserves'] },
+    // Right Branch — Hidden Stockpile (Canopy / Sky)
+    { id: 'SkyLanternFireworks',   x: 356, y: 232, parent: 'ROOT',                  branch: 'stk', short: ['Sky-Lantern', 'Salvo'] },
+    { id: 'StarfallChoir',         x: 362, y: 134, parent: 'SkyLanternFireworks',   branch: 'stk', short: ['Starfall', 'Choir'] },
+  ];
+
+  const NODE_MAP = Object.fromEntries(TREE_NODES.map(n => [n.id, n]));
+
+  // Crisp minimal botanical/solarpunk SVG glyphs centered at (0,0)
+  const NODE_ICONS = {
+    GildedConduits:        '<path d="M-8 5 C-4 -5, 4 5, 8 -5 M-8 0 C-4 -10, 4 0, 8 -10" fill="none" stroke-width="1.9" stroke-linecap="round"/>',
+    CivicLanterns:         '<path d="M0 -9 L6 -3 L4 7 L-4 7 L-6 -3 Z M0 -9 L0 -12 M-3 10 L3 10" fill="none" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>',
+    TwinWeaveLoom:         '<circle cx="-4.5" cy="0" r="5.5" fill="none" stroke-width="1.8"/><circle cx="4.5" cy="0" r="5.5" fill="none" stroke-width="1.8"/>',
+    IronBastion:           '<path d="M0 -9 L8 -5 L7 3 C6 7, 3 9, 0 10 C-3 9, -6 7, -7 3 L-8 -5 Z" fill="none" stroke-width="1.8" stroke-linejoin="round"/>',
+    ClandestineExtraction: '<path d="M0 -9 L7 0 L0 9 L-7 0 Z M0 -4 L3 0 L0 4 L-3 0 Z" fill="none" stroke-width="1.7" stroke-linejoin="round"/>',
+    ShadowMobilization:    '<path d="M-7 6 L0 -8 L7 6 L0 2 Z" fill="none" stroke-width="1.8" stroke-linejoin="round"/>',
+    SilentReserves:        '<path d="M-6 -8 L6 -8 L2 0 L6 8 L-6 8 L-2 0 Z" fill="none" stroke-width="1.7" stroke-linejoin="round"/>',
+    SkyLanternFireworks:   '<path d="M0 -9 L0 9 M-8 -3 L8 3 M-8 3 L8 -3" fill="none" stroke-width="1.8" stroke-linecap="round"/>',
+    StarfallChoir:         '<path d="M0 -9 L2.5 -2.5 L9 0 L2.5 2.5 L0 9 L-2.5 2.5 L-9 0 L-2.5 -2.5 Z" fill="none" stroke-width="1.7" stroke-linejoin="round"/>',
+  };
+
+  function svgEl(tag, attrs = {}) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  }
+
+  function bezierPath(x1, y1, x2, y2) {
+    const dy = y1 - y2;
+    const c1x = x1 + (x2 - x1) * 0.14;
+    const c1y = y1 - dy * 0.56;
+    const c2x = x2 - (x2 - x1) * 0.14;
+    const c2y = y2 + dy * 0.42;
+    return `M ${x1} ${y1} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${x2} ${y2}`;
+  }
+
+  function buildTreeSvg() {
+    if (treeInitialized) return;
+    treeInitialized = true;
+    const svg = document.getElementById('abilityTreeSvg');
+    svg.innerHTML = '';
+
+    // Defs for sunlit glow
+    const defs = svgEl('defs');
+    defs.innerHTML = `
+      <radialGradient id="seedGlow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#F7C948" stop-opacity="0.55"/>
+        <stop offset="65%" stop-color="#7BC67A" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="#7BC67A" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="nodeGlow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#F7C948" stop-opacity="0.45"/>
+        <stop offset="100%" stop-color="#2D8A4E" stop-opacity="0"/>
+      </radialGradient>
+    `;
+    svg.appendChild(defs);
+
+    // Subtle sunlit architectural arcs & soil horizon
+    const bgLayer = svgEl('g', { opacity: '0.55' });
+    bgLayer.appendChild(svgEl('path', {
+      d: 'M 42 332 Q 210 310 378 332',
+      fill: 'none', stroke: '#C8D3C2', 'stroke-width': '1.2', 'stroke-dasharray': '3 4'
+    }));
+    bgLayer.appendChild(svgEl('circle', {
+      cx: ROOT_POS.x, cy: ROOT_POS.y, r: 44, fill: 'url(#seedGlow)'
+    }));
+    svg.appendChild(bgLayer);
+
+    // Branch Headers
+    const headers = [
+      { x: 94,  y: 24, text: 'VISUAL LOOM',   fill: '#B68116' },
+      { x: 242, y: 24, text: 'HIDDEN LEDGER', fill: '#4E634B' },
+      { x: 358, y: 24, text: 'STOCKPILE',     fill: '#3A7BD5' },
+    ];
+    for (const h of headers) {
+      const t = svgEl('text', { x: h.x, y: h.y, class: 'branch-hdr', fill: h.fill });
+      t.textContent = h.text;
+      svg.appendChild(t);
+    }
+
+    // Layer 1: Curved Bezier Vines / Conduits
+    const edgeLayer = svgEl('g', { id: 'treeEdges' });
+    for (const n of TREE_NODES) {
+      const p = n.parent === 'ROOT' ? ROOT_POS : NODE_MAP[n.parent];
+      const path = svgEl('path', {
+        id: `edge-${n.id}`,
+        d: bezierPath(p.x, p.y, n.x, n.y),
+        class: 'tree-edge locked',
+      });
+      edgeLayer.appendChild(path);
+    }
+    svg.appendChild(edgeLayer);
+
+    // Layer 2: Polity Seed Root (bottom center)
+    const rootG = svgEl('g', { transform: `translate(${ROOT_POS.x}, ${ROOT_POS.y})` });
+    rootG.appendChild(svgEl('circle', { r: 22, fill: '#FCF9F1', stroke: '#2D8A4E', 'stroke-width': '2.4' }));
+    rootG.appendChild(svgEl('circle', { r: 15, fill: 'rgba(123, 198, 122, 0.25)', stroke: '#E0A82E', 'stroke-width': '1.3' }));
+    const seedLeaf = svgEl('path', {
+      d: 'M 0 7 C -6 3, -7 -4, 0 -9 C 7 -4, 6 3, 0 7 Z M 0 -9 L 0 7',
+      fill: '#2D8A4E', stroke: '#FCF9F1', 'stroke-width': '1.1', 'stroke-linejoin': 'round'
+    });
+    rootG.appendChild(seedLeaf);
+    const rootLbl = svgEl('text', {
+      x: 0, y: 36,
+      'font-family': 'Syne, Georgia, serif',
+      'font-size': '10',
+      'font-weight': '700',
+      'letter-spacing': '1.1',
+      fill: '#2F422C',
+      'text-anchor': 'middle'
+    });
+    rootLbl.textContent = 'POLITY SEED';
+    rootG.appendChild(rootLbl);
+    svg.appendChild(rootG);
+
+    // Layer 3: Interactive Ability Nodes
+    const nodeLayer = svgEl('g', { id: 'treeNodes' });
+    for (const n of TREE_NODES) {
+      const g = svgEl('g', {
+        id: `node-${n.id}`,
+        class: 'tree-node is-locked',
+        transform: `translate(${n.x}, ${n.y})`,
+        role: 'button',
+        tabindex: '0',
+        'aria-label': n.id,
+      });
+
+      // Soft aura (shown when unlocked)
+      g.appendChild(svgEl('circle', {
+        class: 'node-aura',
+        r: 29,
+        fill: 'url(#nodeGlow)',
+        opacity: '0',
+      }));
+
+      // Pulsing ring (shown when affordable)
+      g.appendChild(svgEl('circle', { class: 'node-pulse-ring', r: 22 }));
+
+      // Selection ring
+      g.appendChild(svgEl('circle', { class: 'node-sel-ring', r: 26.5 }));
+
+      // Main circular body
+      g.appendChild(svgEl('circle', {
+        class: 'node-circle',
+        r: 20.5,
+        fill: '#EFE9D8',
+        stroke: '#B8C4B2',
+        'stroke-width': '2',
+      }));
+
+      // Glyph icon
+      const iconG = svgEl('g', { class: 'node-icon', stroke: '#647760' });
+      iconG.innerHTML = NODE_ICONS[n.id] || '';
+      g.appendChild(iconG);
+
+      // Cost / Check badge perched at top-right
+      const badgeG = svgEl('g', { class: 'node-badge', transform: 'translate(16, -15)' });
+      badgeG.appendChild(svgEl('rect', {
+        class: 'badge-bg',
+        x: -11, y: -8, width: 22, height: 15, rx: 7.5,
+        fill: '#FCF9F1', stroke: '#C8D3C2', 'stroke-width': '1.2'
+      }));
+      const badgeTxt = svgEl('text', {
+        class: 'badge-txt',
+        x: 0, y: 3,
+        'font-family': 'Manrope, sans-serif',
+        'font-size': '8.5',
+        'font-weight': '700',
+        fill: '#647760',
+        'text-anchor': 'middle'
+      });
+      badgeTxt.textContent = '';
+      badgeG.appendChild(badgeTxt);
+      g.appendChild(badgeG);
+
+      // Compact 2-line label underneath
+      const lbl = svgEl('text', { class: 'node-label', y: 31 });
+      const t1 = svgEl('tspan', { x: 0, dy: 0 });
+      t1.textContent = n.short[0];
+      const t2 = svgEl('tspan', { x: 0, dy: 10.5 });
+      t2.textContent = n.short[1];
+      lbl.appendChild(t1);
+      lbl.appendChild(t2);
+      g.appendChild(lbl);
+
+      // Generous invisible touch target
+      g.appendChild(svgEl('circle', { r: 30, fill: 'transparent' }));
+
+      g.addEventListener('click', () => selectAbility(n.id));
+      g.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectAbility(n.id);
+        }
+      });
+
+      nodeLayer.appendChild(g);
+    }
+    svg.appendChild(nodeLayer);
+  }
+
+  function selectAbility(id) {
+    selectedAbilityId = id;
+    if (latest) updateTreeAndInspector(latest);
+  }
+
+  function updateTreeAndInspector(s) {
+    buildTreeSvg();
+    const unlocked = new Set(s.abilities.unlocked);
+    const catalogMap = Object.fromEntries(s.ability_catalog.map(a => [a.id, a]));
+
+    // Ensure selectedAbilityId exists in catalog
+    if (!catalogMap[selectedAbilityId] && s.ability_catalog.length > 0) {
+      selectedAbilityId = s.ability_catalog[0].id;
+    }
+
+    for (const n of TREE_NODES) {
+      const a = catalogMap[n.id];
+      if (!a) continue;
+
+      const isUnl = unlocked.has(a.id);
+      const reqOk = !a.requires || unlocked.has(a.requires);
+      const canBuy = !isUnl && reqOk && s.silk >= a.cost && s.phase === 'PLAYING';
+      const isSel = selectedAbilityId === a.id;
+
+      // Update Edge
+      const edge = document.getElementById(`edge-${n.id}`);
+      if (edge) {
+        let edgeCls = 'tree-edge locked';
+        if (isUnl) edgeCls = `tree-edge unlocked-${n.branch}`;
+        else if (reqOk) edgeCls = 'tree-edge available';
+        edge.setAttribute('class', edgeCls);
+      }
+
+      // Update Node
+      const nodeG = document.getElementById(`node-${n.id}`);
+      if (!nodeG) continue;
+
+      nodeG.classList.toggle('is-selected', isSel);
+      nodeG.classList.toggle('is-affordable', canBuy);
+      nodeG.classList.toggle('is-locked', !isUnl && !reqOk);
+
+      const aura = nodeG.querySelector('.node-aura');
+      const circle = nodeG.querySelector('.node-circle');
+      const icon = nodeG.querySelector('.node-icon');
+      const badgeBg = nodeG.querySelector('.badge-bg');
+      const badgeTxt = nodeG.querySelector('.badge-txt');
+
+      if (isUnl) {
+        const fillCol = n.branch === 'vis' ? '#E0A82E' : (n.branch === 'stk' ? '#3A7BD5' : '#2D8A4E');
+        const strokeCol = n.branch === 'vis' ? '#F7C948' : (n.branch === 'stk' ? '#70B0F9' : '#7BC67A');
+        aura.setAttribute('opacity', '1');
+        circle.setAttribute('fill', fillCol);
+        circle.setAttribute('stroke', strokeCol);
+        circle.setAttribute('stroke-width', '2.6');
+        icon.setAttribute('stroke', '#FCF9F1');
+        badgeBg.setAttribute('fill', '#2D8A4E');
+        badgeBg.setAttribute('stroke', '#FCF9F1');
+        badgeTxt.setAttribute('fill', '#FCF9F1');
+        badgeTxt.textContent = '✓';
+      } else if (canBuy) {
+        aura.setAttribute('opacity', '0');
+        circle.setAttribute('fill', '#FCF9F1');
+        circle.setAttribute('stroke', '#2D8A4E');
+        circle.setAttribute('stroke-width', '2.8');
+        icon.setAttribute('stroke', '#2D8A4E');
+        badgeBg.setAttribute('fill', '#2D8A4E');
+        badgeBg.setAttribute('stroke', '#FCF9F1');
+        badgeTxt.setAttribute('fill', '#FCF9F1');
+        badgeTxt.textContent = String(Math.round(a.cost));
+      } else if (reqOk) {
+        aura.setAttribute('opacity', '0');
+        circle.setAttribute('fill', '#FCF9F1');
+        circle.setAttribute('stroke', '#9BB09A');
+        circle.setAttribute('stroke-width', '2.1');
+        icon.setAttribute('stroke', '#2F422C');
+        badgeBg.setAttribute('fill', '#F2ECDC');
+        badgeBg.setAttribute('stroke', '#C8D3C2');
+        badgeTxt.setAttribute('fill', '#2F422C');
+        badgeTxt.textContent = String(Math.round(a.cost));
+      } else {
+        aura.setAttribute('opacity', '0');
+        circle.setAttribute('fill', '#EFE9D8');
+        circle.setAttribute('stroke', '#C5CEC0');
+        circle.setAttribute('stroke-width', '1.8');
+        icon.setAttribute('stroke', '#8A9A86');
+        badgeBg.setAttribute('fill', '#EFE9D8');
+        badgeBg.setAttribute('stroke', '#C8D3C2');
+        badgeTxt.setAttribute('fill', '#7A8C76');
+        badgeTxt.textContent = String(Math.round(a.cost));
+      }
+    }
+
+    // Update Stationary Node Inspector Card
+    const sel = catalogMap[selectedAbilityId];
+    if (!sel) return;
+
+    const isUnl = unlocked.has(sel.id);
+    const reqOk = !sel.requires || unlocked.has(sel.requires);
+    const canBuy = !isUnl && reqOk && s.silk >= sel.cost && s.phase === 'PLAYING';
+
+    document.getElementById('inspName').textContent = sel.name;
+    document.getElementById('inspDesc').textContent = sel.description;
+
+    const visMeta = {
+      VisualImmediate: ['vis', 'VISIBLE'],
+      HiddenStealth:   ['hid', 'HIDDEN'],
+      HiddenStockpile: ['stk', 'STOCKPILE'],
+    }[sel.visibility] || ['vis', 'VISIBLE'];
+
+    const badgesEl = document.getElementById('inspBadges');
+    const desiredBadges = `<span class="tag ${visMeta[0]}">${visMeta[1]}</span>${isUnl ? '<span class="tag done">UNLOCKED</span>' : ''}`;
+    if (badgesEl.dataset.html !== desiredBadges) {
+      badgesEl.innerHTML = desiredBadges;
+      badgesEl.dataset.html = desiredBadges;
+    }
+
+    const deltas = [
+      ['DEM', sel.dem_delta],
+      ['HDI', sel.hdi_delta],
+      ['GCI', sel.gci_delta],
+    ].filter(([, v]) => v !== 0);
+
+    const deltasHtml = deltas.length
+      ? deltas.map(([lbl, v]) => `<span class="delta-chip ${v > 0 ? 'pos' : 'neg'}">${v > 0 ? '+' : ''}${Math.round(v)} ${lbl}</span>`).join('')
+      : '<span class="delta-chip">Civic Neutral</span>';
+    const deltasEl = document.getElementById('inspDeltas');
+    if (deltasEl.dataset.html !== deltasHtml) {
+      deltasEl.innerHTML = deltasHtml;
+      deltasEl.dataset.html = deltasHtml;
+    }
+
+    const btn = document.getElementById('inspBtn');
+    if (isUnl) {
+      btn.textContent = 'UNLOCKED';
+      btn.disabled = true;
+      btn.className = 'btn-unlocked';
+      btn.onclick = null;
+    } else if (!reqOk) {
+      const reqName = catalogMap[sel.requires]?.name || sel.requires;
+      btn.textContent = `REQUIRES ${reqName.toUpperCase()}`;
+      btn.disabled = true;
+      btn.className = '';
+      btn.onclick = null;
+    } else {
+      btn.textContent = `UNLOCK (${Math.round(sel.cost)} SILK)`;
+      btn.disabled = !canBuy;
+      btn.className = '';
+      btn.onclick = () => sendCmd({ type: 'UnlockAbility', player_id: pid, ability: sel.id });
+    }
+  }
 
   function setTab(t) {
     activeTab = t;
-    ['tree','stock','forge'].forEach(k => {
+    ['tree', 'stock', 'forge'].forEach(k => {
       document.getElementById('tab' + k[0].toUpperCase() + k.slice(1)).classList.toggle('active', k === t);
       document.getElementById('pane' + k[0].toUpperCase() + k.slice(1)).classList.toggle('hidden', k !== t);
     });
@@ -235,9 +1104,8 @@
 
   function render(s) {
     const rgb = `rgb(${s.color[0]},${s.color[1]},${s.color[2]})`;
-    const pt = document.getElementById('playerTitle');
-    pt.textContent = `P${s.player_id + 1} · ${s.player_name}`;
-    pt.style.color = rgb;
+    document.getElementById('polityDot').style.background = rgb;
+    document.getElementById('playerTitle').textContent = `P${s.player_id + 1} · ${s.player_name}`;
     document.getElementById('epochLine').textContent = `${s.phase} · ${s.epoch_phase} (BEAT ${s.epoch_beat})`;
     document.getElementById('silkPill').textContent = `SILK: ${Math.floor(s.silk)}`;
     document.getElementById('scoreLine').textContent = `ASCENSION: ${s.composite_score.toFixed(1)} / 88`;
@@ -248,10 +1116,11 @@
     document.getElementById('vGci').textContent = Math.round(c.good_realm);
     document.getElementById('vStb').textContent = Math.round(c.stability);
     document.getElementById('bDem').style.width = `${c.democracy}%`;
-    document.getElementById('bDem').style.background = c.in_riot ? '#ff3d52' : 'var(--teal)';
+    document.getElementById('bDem').style.background = c.in_riot ? 'var(--terracotta)' : 'var(--green)';
     document.getElementById('bHdi').style.width = `${c.hdi}%`;
     document.getElementById('bGci').style.width = `${c.good_realm}%`;
     document.getElementById('bStb').style.width = `${c.stability}%`;
+    document.getElementById('bStb').style.background = c.stability < 25 ? 'var(--terracotta)' : 'var(--leaf)';
 
     document.getElementById('riotBanner').classList.toggle('show', c.in_riot);
 
@@ -264,80 +1133,67 @@
     }
 
     const o = s.objective;
-    document.getElementById('objTitle').textContent = `PRIVATE OBJECTIVE: ${o.title}`;
+    document.getElementById('objTitle').textContent = `OBJECTIVE · ${o.title}`;
     document.getElementById('objDesc').textContent = o.description;
     document.getElementById('objProg').textContent = `Progress: ${o.progress} / ${o.target}`;
     document.getElementById('objRewards').textContent =
-      `+${o.reward_silk} Silk | ${fmtDelta('HDI', o.delta_hdi)}${fmtDelta('DEM', o.delta_dem)}${fmtDelta('GCI', o.delta_gci)}`;
+      `+${o.reward_silk} Silk · ${fmtDelta('HDI', o.delta_hdi)}${fmtDelta('DEM', o.delta_dem)}${fmtDelta('GCI', o.delta_gci)}`.trim();
 
     const unlocked = new Set(s.abilities.unlocked);
 
     if (activeTab === 'tree') {
-      let html = '';
-      const groups = [
-        ['Visual Loom (Visible on Main Monitor)', 'VisualImmediate', 'vis', 'VISIBLE'],
-        ['Hidden Ledger (Secret Advantages)', 'HiddenStealth', 'hid', 'HIDDEN'],
-        ['Hidden Stockpile (Charge & Unleash All)', 'HiddenStockpile', 'stk', 'STOCKPILE'],
-      ];
-      for (const [title, vis, tagCls, tagLbl] of groups) {
-        html += `<div class="section-title">${title}</div>`;
-        for (const a of s.ability_catalog.filter(x => x.visibility === vis)) {
-          const isUnl = unlocked.has(a.id);
-          const reqOk = !a.requires || unlocked.has(a.requires);
-          const canBuy = !isUnl && reqOk && s.silk >= a.cost && s.phase === 'PLAYING';
-          const hidCls = vis !== 'VisualImmediate' ? 'hidden-card' : '';
-          html += `<div class="card ${isUnl ? 'unlocked' : ''} ${hidCls}">
-            <div class="card-top">
-              <div class="card-name">${a.name}</div>
-              <span class="tag ${tagCls}">${isUnl ? 'UNLOCKED' : tagLbl}</span>
-            </div>
-            <div class="card-desc">${a.description}</div>
-            ${isUnl ? '' : `<button ${canBuy ? '' : 'disabled'} onclick="sendCmd({type:'UnlockAbility',player_id:pid,ability:'${a.id}'})">${reqOk ? `UNLOCK (${a.cost} SILK)` : `REQUIRES ${a.requires}`}</button>`}
-          </div>`;
-        }
-      }
-      document.getElementById('paneTree').innerHTML = html;
+      updateTreeAndInspector(s);
     }
 
     if (activeTab === 'stock') {
       const hasLantern = unlocked.has('SkyLanternFireworks');
       const hasStar = unlocked.has('StarfallChoir');
-      let html = `<div class="section-title">Secretly Charged Salvos (Hidden From Rivals)</div>`;
-      html += `<div class="card hidden-card">
-        <div class="card-top"><div class="card-name">Sky-Lantern Fireworks</div><span class="tag stk">STACKS: ${s.abilities.lantern_stacks} / 5</span></div>
-        <div class="card-desc">${hasLantern ? 'Charging silently in the dark... Unleash all stacked firework lanterns at once!' : 'Unlock Sky-Lantern Fireworks in the Ability Tree first.'}</div>
-        <div class="bar" style="height:8px;margin-bottom:10px"><div style="width:${Math.round(s.abilities.lantern_charge_progress*100)}%;background:#ff8f44"></div></div>
-        <button class="unleash" ${hasLantern && s.abilities.lantern_stacks > 0 ? '' : 'disabled'} onclick="sendCmd({type:'UnleashLanterns',player_id:pid})">UNLEASH ALL (${s.abilities.lantern_stacks}x SALVO)</button>
-      </div>`;
-      html += `<div class="card hidden-card">
-        <div class="card-top"><div class="card-name">Starfall Choir</div><span class="tag stk">STACKS: ${s.abilities.starfall_stacks} / 5</span></div>
-        <div class="card-desc">${hasStar ? 'Charging celestial resonance... Unleash all stacks to haste pipes, lift HDI & shock rivals!' : 'Unlock Starfall Choir in the Ability Tree first.'}</div>
-        <div class="bar" style="height:8px;margin-bottom:10px"><div style="width:${Math.round(s.abilities.starfall_charge_progress*100)}%;background:var(--sky)"></div></div>
-        <button class="unleash" ${hasStar && s.abilities.starfall_stacks > 0 ? '' : 'disabled'} onclick="sendCmd({type:'UnleashStarfall',player_id:pid})">UNLEASH ALL (${s.abilities.starfall_stacks}x CHOIR)</button>
-      </div>`;
-      document.getElementById('paneStock').innerHTML = html;
+      const lPct = Math.round(s.abilities.lantern_charge_progress * 100);
+      const sPct = Math.round(s.abilities.starfall_charge_progress * 100);
+      const stockKey = `${hasLantern}|${hasStar}|${s.abilities.lantern_stacks}|${s.abilities.starfall_stacks}|${lPct}|${sPct}`;
+      if (stockKey !== lastStockKey) {
+        lastStockKey = stockKey;
+        let html = `<div class="section-title">Secretly Charged Salvos</div>`;
+        html += `<div class="card hidden-card">
+          <div class="card-top"><div class="card-name">Sky-Lantern Fireworks</div><span class="tag stk">STACKS: ${s.abilities.lantern_stacks} / 5</span></div>
+          <div class="card-desc">${hasLantern ? 'Charging silently beneath the canopy. Unleash all stacked firework lanterns at once.' : 'Unlock Sky-Lantern Fireworks in the Ability Tree first.'}</div>
+          <div class="bar" style="height:7px;margin-bottom:11px"><div style="width:${lPct}%;background:linear-gradient(90deg,var(--gold),var(--terracotta))"></div></div>
+          <button class="unleash" ${hasLantern && s.abilities.lantern_stacks > 0 ? '' : 'disabled'} onclick="sendCmd({type:'UnleashLanterns',player_id:pid})">UNLEASH ALL (${s.abilities.lantern_stacks}x SALVO)</button>
+        </div>`;
+        html += `<div class="card hidden-card">
+          <div class="card-top"><div class="card-name">Starfall Choir</div><span class="tag stk">STACKS: ${s.abilities.starfall_stacks} / 5</span></div>
+          <div class="card-desc">${hasStar ? 'Charging celestial resonance. Unleash all stacks to haste pipes, lift HDI & shock rivals.' : 'Unlock Starfall Choir in the Ability Tree first.'}</div>
+          <div class="bar" style="height:7px;margin-bottom:11px"><div style="width:${sPct}%;background:var(--sky)"></div></div>
+          <button class="unleash" ${hasStar && s.abilities.starfall_stacks > 0 ? '' : 'disabled'} onclick="sendCmd({type:'UnleashStarfall',player_id:pid})">UNLEASH ALL (${s.abilities.starfall_stacks}x CHOIR)</button>
+        </div>`;
+        document.getElementById('paneStock').innerHTML = html;
+      }
     }
 
     if (activeTab === 'forge') {
-      let html = `<div class="section-title">Loaded in Your Keyboard Throw Slot (Press C / RShift)</div>`;
-      html += `<div class="slot-row">`;
-      if (s.abilities.consumables.length === 0) {
-        html += `<div class="slot-chip" style="color:var(--muted)">Empty — Forge below!</div>`;
-      } else {
-        for (const k of s.abilities.consumables) {
-          html += `<div class="slot-chip">${k}</div>`;
+      const forgeKey = `${Math.floor(s.silk)}|${s.phase}|${s.abilities.consumables.join(',')}`;
+      if (forgeKey !== lastForgeKey) {
+        lastForgeKey = forgeKey;
+        let html = `<div class="section-title">Keyboard Throw Slot (Press C / RShift)</div>`;
+        html += `<div class="slot-row">`;
+        if (s.abilities.consumables.length === 0) {
+          html += `<div class="slot-chip" style="color:var(--moss);border-color:var(--border)">Empty — Forge below</div>`;
+        } else {
+          for (const k of s.abilities.consumables) {
+            html += `<div class="slot-chip">${k}</div>`;
+          }
         }
+        html += `</div><div class="section-title">Forge Tactical Consumables</div>`;
+        for (const item of s.consumable_catalog) {
+          const canBuy = s.silk >= item.cost && s.abilities.consumables.length < 4 && s.phase === 'PLAYING';
+          html += `<div class="card">
+            <div class="card-top"><div class="card-name">${item.name}</div><span class="tag vis">${item.cost} SILK</span></div>
+            <div class="card-desc">${item.description}</div>
+            <button ${canBuy ? '' : 'disabled'} onclick="sendCmd({type:'BuyConsumable',player_id:pid,kind:'${item.kind}'})">FORGE TO KEYBOARD SLOT</button>
+          </div>`;
+        }
+        document.getElementById('paneForge').innerHTML = html;
       }
-      html += `</div><div class="section-title">Forge Tactical Consumables</div>`;
-      for (const item of s.consumable_catalog) {
-        const canBuy = s.silk >= item.cost && s.abilities.consumables.length < 4 && s.phase === 'PLAYING';
-        html += `<div class="card">
-          <div class="card-top"><div class="card-name">${item.name}</div><span class="tag vis">${item.cost} SILK</span></div>
-          <div class="card-desc">${item.description}</div>
-          <button ${canBuy ? '' : 'disabled'} onclick="sendCmd({type:'BuyConsumable',player_id:pid,kind:'${item.kind}'})">FORGE TO KEYBOARD SLOT</button>
-        </div>`;
-      }
-      document.getElementById('paneForge').innerHTML = html;
     }
   }
 
@@ -349,7 +1205,7 @@
   function syncKbUi() {
     const btn = document.getElementById('kbToggleBtn');
     const row = document.getElementById('kbKeysRow');
-    btn.textContent = kbEnabled ? 'KB: ON (ACTIVE)' : 'KB: OFF';
+    btn.textContent = kbEnabled ? 'KB: ON' : 'KB: OFF';
     btn.classList.toggle('on', kbEnabled);
     row.classList.toggle('hidden', !kbEnabled);
     document.getElementById('kcW').classList.toggle('lit', held.up);
@@ -433,6 +1289,7 @@
 
   window.addEventListener('blur', releaseAllKeys);
 
+  buildTreeSvg();
   syncKbUi();
   connect();
 </script>
