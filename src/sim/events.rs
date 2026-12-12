@@ -10,6 +10,7 @@ pub enum GreaterEventKind {
     BelfryOmen,
 }
 
+#[allow(dead_code)]
 impl GreaterEventKind {
     pub fn title(self) -> &'static str {
         match self {
