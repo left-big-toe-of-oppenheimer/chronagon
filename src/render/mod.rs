@@ -4,8 +4,9 @@ use crate::input::InputManager;
 use crate::net::{NetBridge, QrMatrix};
 use crate::sim::abilities::AbilityId;
 use crate::sim::arena::{NodeKind, ARENA_H, ARENA_W};
+use crate::sim::ecs::NpcRole;
 use crate::sim::events::GreaterEventKind;
-use crate::sim::pipes::{PipeMode, UnitKind};
+use crate::sim::pipes::PipeMode;
 use crate::sim::{GameSim, MatchPhase, PLAYER_COLORS, PLAYER_NAMES};
 use font::MinimalFont;
 use rand::Rng;
@@ -334,19 +335,44 @@ impl Renderer {
             (0.0, 0.0)
         };
 
-        // 1. Sunlit Sky Band (top horizon)
-        draw_vertical_gradient(canvas, 0.0, 0.0, ARENA_W, 110.0, SKY_DEEP, SKY_SOFT, 18);
-        draw_vertical_gradient(canvas, 0.0, 110.0, ARENA_W, 75.0, SKY_SOFT, CLOUD_CREAM, 14);
+        // 1. Dynamic Daylight <-> Night Sky Band (Dawn -> Daylight -> Dusk -> Night)
+        let day_t = sim.epoch.day_cycle_t(); // 0.0 Dawn, 0.25 Day, 0.5 Dusk, 0.75 Night
+        let (sky_top, sky_mid, sky_bot, nightness) = day_sky_palette(day_t);
+        draw_vertical_gradient(canvas, 0.0, 0.0, ARENA_W, 110.0, sky_top, sky_mid, 18);
+        draw_vertical_gradient(canvas, 0.0, 110.0, ARENA_W, 75.0, sky_mid, sky_bot, 14);
 
-        // Soft sun radiance in upper-left sky
-        let sun_x = 340.0 + sx * 0.2;
-        let sun_y = 62.0 + sy * 0.2;
-        for &(r, a) in &[(130.0, 18u8), (85.0, 32), (48.0, 62), (24.0, 130)] {
-            draw_filled_circle(canvas, sun_x, sun_y, r, rgba(SUN_GOLD, a));
+        // Twinkling stars in the sky at Dusk/Night
+        if nightness > 0.15 {
+            for s in 0..32 {
+                let fs = s as f32;
+                let stx = 40.0 + ((fs * 197.3) % (ARENA_W - 80.0));
+                let sty = 12.0 + ((fs * 37.9) % 108.0);
+                let tw = (self.time * 2.1 + fs * 1.3).sin() * 0.5 + 0.5;
+                let sa = (nightness * (95.0 + tw * 145.0)) as u8;
+                canvas.set_draw_color(Color::RGBA(250, 246, 224, sa));
+                let _ = canvas.fill_rect(FRect::new(stx, sty, 2.5, 2.5));
+            }
+        }
+
+        // Sun arcing across Dawn -> Daylight -> Dusk, or Pale Moon rising at Night!
+        if day_t < 0.68 {
+            let sun_u = (day_t / 0.68).clamp(0.0, 1.0);
+            let sun_x = 180.0 + sun_u * (ARENA_W - 360.0) + sx * 0.2;
+            let sun_y = 124.0 - (sun_u * std::f32::consts::PI).sin() * 82.0 + sy * 0.2;
+            for &(r, a) in &[(130.0, 18u8), (85.0, 34), (48.0, 68), (24.0, 150)] {
+                draw_filled_circle(canvas, sun_x, sun_y, r, rgba(SUN_GOLD, a));
+            }
+        } else {
+            let moon_u = ((day_t - 0.68) / 0.32).clamp(0.0, 1.0);
+            let moon_x = 340.0 + moon_u * (ARENA_W - 680.0) + sx * 0.2;
+            let moon_y = 112.0 - (moon_u * std::f32::consts::PI).sin() * 68.0 + sy * 0.2;
+            for &(r, a) in &[(85.0, 16u8), (48.0, 38), (24.0, 165)] {
+                draw_filled_circle(canvas, moon_x, moon_y, r, Color::RGBA(232, 240, 255, a));
+            }
         }
 
         // Drifting painterly cumulus clouds in sky band
-        self.draw_clouds(canvas, sx * 0.25, sy * 0.25, 1.0);
+        self.draw_clouds(canvas, sx * 0.25, sy * 0.25, 1.0 - nightness * 0.55);
 
         // Distant sunlit rolling green ridges along the horizon
         self.draw_rolling_ridges(canvas, sx * 0.4, sy * 0.4);
@@ -369,6 +395,9 @@ impl Renderer {
 
         // Gentle meadow grass tufts & sunlit wildflowers (deterministic)
         self.draw_meadow_flora(canvas, sx, sy);
+
+        // Harvestable Ancient Trees & Stone Outcrops (regrow naturally with time!)
+        self.draw_resource_spots(canvas, sim, sx, sy);
 
         // Warm sunlit ochre/cream meadow footpaths connecting the Loom & cardinal approaches
         self.draw_meadow_paths(canvas, sx, sy);
@@ -608,23 +637,51 @@ impl Renderer {
             }
         }
 
-        // 9. Active Units
-        let unit_frame = ((self.time * 7.0) as usize % 4) as f32;
-        for u in &sim.units {
-            let row = match u.kind {
-                UnitKind::Courier => 0.0,
-                UnitKind::IronGolem => 1.0,
-                UnitKind::PulseSpark => 2.0,
-                UnitKind::SkyLantern => 3.0,
-            };
-            let oc = PLAYER_COLORS[u.owner];
-            let ux = u.x + sx;
-            let uy = u.y + sy;
-            draw_filled_circle(canvas, ux, uy + 6.0, 13.0, rgba(EARTH_INK, 35));
-            draw_ring(canvas, ux, uy, 17.0, Color::RGBA(oc[0], oc[1], oc[2], 175));
-            let src = FRect::new(unit_frame * 48.0, row * 48.0, 48.0, 48.0);
-            let dst = FRect::new(ux - 24.0, uy - 24.0, 48.0, 48.0);
-            let _ = canvas.copy(&self.sprites.units, Some(src), Some(dst));
+        // 9. Active hecs::World ECS NPCs (Harvesters, Couriers, Iron-Golems, Pulse-Sparks, Sky-Lanterns)
+        for npc in sim.render_npcs() {
+            let oc = PLAYER_COLORS[npc.owner.min(3)];
+            let ux = npc.x + sx;
+            let uy = npc.y + sy;
+            let frame = ((npc.phase as usize) % 4) as f32;
+
+            draw_filled_circle(canvas, ux, uy + 6.0, 12.0, rgba(EARTH_INK, 35));
+            if npc.rioting {
+                draw_ring(canvas, ux, uy, 17.0, rgba(SUNSET_ORANGE, 220));
+            } else if npc.rallied {
+                draw_ring(canvas, ux, uy, 16.0, rgba(SKY_DEEP, 200));
+            } else {
+                draw_ring(canvas, ux, uy, 14.0, Color::RGBA(oc[0], oc[1], oc[2], 165));
+            }
+
+            match npc.role {
+                NpcRole::Harvester => {
+                    self.sprites.weavers.set_color_mod(
+                        ((oc[0] as u16 + 255) / 2) as u8,
+                        ((oc[1] as u16 + 255) / 2) as u8,
+                        ((oc[2] as u16 + 255) / 2) as u8,
+                    );
+                    let src = FRect::new(frame * 64.0, 0.0, 64.0, 64.0);
+                    let dst = FRect::new(ux - 18.0, uy - 22.0, 36.0, 36.0);
+                    let _ = canvas.copy(&self.sprites.weavers, Some(src), Some(dst));
+                    self.sprites.weavers.set_color_mod(255, 255, 255);
+
+                    if npc.carrying_silk > 0.1 {
+                        draw_filled_circle(canvas, ux, uy - 22.0, 4.5, rgba(SUN_GOLD, 240));
+                    }
+                }
+                _ => {
+                    let row = match npc.role {
+                        NpcRole::Courier => 0.0,
+                        NpcRole::IronGolem => 1.0,
+                        NpcRole::PulseSpark => 2.0,
+                        NpcRole::SkyLantern => 3.0,
+                        NpcRole::Harvester => 0.0,
+                    };
+                    let src = FRect::new(frame * 48.0, row * 48.0, 48.0, 48.0);
+                    let dst = FRect::new(ux - 22.0, uy - 22.0, 44.0, 44.0);
+                    let _ = canvas.copy(&self.sprites.units, Some(src), Some(dst));
+                }
+            }
         }
 
         // 10. Gilded Warden Sprite (serene, no loud text)
@@ -1059,18 +1116,50 @@ impl Renderer {
         }
     }
 
+    fn draw_resource_spots(&self, canvas: &mut Canvas<Window>, sim: &GameSim, sx: f32, sy: f32) {
+        use crate::sim::arena::ResourceKind;
+        for r in &sim.arena.resources {
+            let rx = r.x + sx;
+            let ry = r.y + sy;
+            let fullness = (r.amount / r.max_amount).clamp(0.18, 1.0);
+            match r.kind {
+                ResourceKind::Tree => {
+                    let sway = (self.time * 1.4 + r.id as f32 * 0.9).sin() * 2.0 * fullness;
+                    // Ground shadow
+                    draw_filled_circle(canvas, rx + 3.0, ry + 8.0, 17.0 * fullness, rgba(EARTH_INK, 48));
+                    // Trunk
+                    canvas.set_draw_color(Color::RGB(108, 76, 56));
+                    let _ = canvas.fill_rect(FRect::new(rx - 3.5, ry - 4.0, 7.0, 14.0));
+                    // Layered painterly canopy scaling with regrowth
+                    let cr = 18.0 * fullness;
+                    draw_filled_circle(canvas, rx - 6.0 + sway, ry - 10.0, cr * 0.85, rgba(LEAF_LIVING, 235));
+                    draw_filled_circle(canvas, rx + 6.0 + sway, ry - 9.0, cr * 0.82, rgba((68, 148, 86), 230));
+                    draw_filled_circle(canvas, rx + sway, ry - 16.0, cr * 0.92, rgba(LEAF_SOLAR, 235));
+                    draw_filled_circle(canvas, rx - 3.0 + sway, ry - 20.0, cr * 0.45, rgba(SUN_GOLD, 90));
+                }
+                ResourceKind::Stone => {
+                    let sr = 15.0 * fullness;
+                    draw_filled_circle(canvas, rx + 2.0, ry + 6.0, sr * 1.05, rgba(EARTH_INK, 50));
+                    draw_filled_circle(canvas, rx - 6.0, ry + 1.0, sr * 0.78, rgb((148, 150, 158)));
+                    draw_filled_circle(canvas, rx + 5.0, ry + 2.0, sr * 0.72, rgb((128, 132, 140)));
+                    draw_filled_circle(canvas, rx, ry - 4.0, sr * 0.85, rgb(LIMESTONE));
+                    draw_filled_circle(canvas, rx - 3.0, ry - 7.0, sr * 0.38, rgba(CLOUD_BRIGHT, 165));
+                }
+            }
+        }
+    }
+
     fn draw_epoch_atmosphere(&self, canvas: &mut Canvas<Window>, sim: &GameSim) {
         let tints: [(u8, u8, u8, f32); 4] = [
-            (SUN_GOLD.0, SUN_GOLD.1, SUN_GOLD.2, 24.0),       // Dawn
-            (CLOUD_BRIGHT.0, CLOUD_BRIGHT.1, CLOUD_BRIGHT.2, 6.0), // Zenith
-            (SUNSET_ORANGE.0, SUNSET_ORANGE.1, SUNSET_ORANGE.2, 32.0), // Dusk
-            (24, 44, 52, 46.0),                               // Eclipse twilight
+            (255, 198, 128, 28.0), // Dawn warm sunrise
+            (255, 252, 240, 4.0),  // Daylight crisp sun
+            (242, 138, 82, 46.0),  // Dusk golden-orange sunset
+            (18, 28, 66, 124.0),   // Night serene deep indigo
         ];
         let p0 = sim.epoch.phase() % 4;
         let p1 = (p0 + 1) % 4;
         let frac = sim.epoch.beat_fraction();
-        // Smooth cross-fade in the last 25% of each beat
-        let blend = ((frac - 0.75) / 0.25).clamp(0.0, 1.0);
+        let blend = ((frac - 0.65) / 0.35).clamp(0.0, 1.0);
         let c0 = tints[p0];
         let c1 = tints[p1];
         let r = (c0.0 as f32 + (c1.0 as f32 - c0.0 as f32) * blend) as u8;
@@ -1079,6 +1168,34 @@ impl Renderer {
         let a = (c0.3 + (c1.3 - c0.3) * blend) as u8;
         canvas.set_draw_color(Color::RGBA(r, g, b, a));
         let _ = canvas.fill_rect(FRect::new(0.0, 0.0, ARENA_W, ARENA_H));
+
+        // Nighttime warm lantern pools around Foundries & Shrines + drifting fireflies!
+        let night_amt = ((a as f32 - 48.0) / 76.0).clamp(0.0, 1.0);
+        if night_amt > 0.05 {
+            for node in &sim.arena.nodes {
+                if matches!(
+                    node.kind,
+                    NodeKind::Foundry | NodeKind::BellShrine | NodeKind::CentralLoom
+                ) {
+                    draw_filled_circle(
+                        canvas,
+                        node.x,
+                        node.y,
+                        68.0,
+                        Color::RGBA(255, 212, 120, (night_amt * 42.0) as u8),
+                    );
+                }
+            }
+            for f in 0..24 {
+                let ff = f as f32;
+                let fx = 120.0 + ((ff * 183.7 + self.time * 12.0) % 1680.0);
+                let fy = 180.0 + ((ff * 119.3) % 760.0) + (self.time * 1.6 + ff).sin() * 14.0;
+                let glow = (self.time * 3.0 + ff * 1.7).sin() * 0.5 + 0.5;
+                let fa = (night_amt * (80.0 + glow * 155.0)) as u8;
+                draw_filled_circle(canvas, fx, fy, 4.5, Color::RGBA(255, 232, 130, fa / 3));
+                draw_filled_circle(canvas, fx, fy, 1.8, Color::RGBA(255, 248, 185, fa));
+            }
+        }
     }
 
     // ── Greater Event Solarpunk FX ────────────────────────────────────────────
@@ -1130,13 +1247,17 @@ impl Renderer {
 
     // ── Radical Zero-Bar Minimalist HUD ───────────────────────────────────────
     fn render_minimal_hud(&mut self, canvas: &mut Canvas<Window>, sim: &GameSim) {
-        // 1. Single thin, widely-spaced Syne Epoch word at top-center
-        let spaced_epoch = match sim.epoch.phase() % 4 {
-            0 => "D A W N",
-            1 => "Z E N I T H",
-            2 => "D U S K",
-            _ => "E C L I P S E",
-        };
+        // 1. Single thin, widely-spaced Syne Day & Time-of-Day at top-center
+        let spaced_epoch = format!(
+            "DAY {}  ·  {}",
+            sim.epoch.day_number(),
+            match sim.epoch.phase() % 4 {
+                0 => "D A W N",
+                1 => "D A Y L I G H T",
+                2 => "D U S K",
+                _ => "N I G H T",
+            }
+        );
         let beat_frac = sim.epoch.beat_fraction();
         // Gently brightens on beat transitions and fades to whisper-quiet opacity
         let fade = if beat_frac < 0.22 {
@@ -1147,7 +1268,7 @@ impl Renderer {
         let epoch_alpha = (fade.clamp(0.38, 1.0) * 230.0) as u8;
         self.font.draw_display_centered(
             canvas,
-            spaced_epoch,
+            &spaced_epoch,
             ARENA_W * 0.5,
             22.0,
             24.0,
@@ -1433,6 +1554,35 @@ fn draw_arc(
         let _ = canvas.draw_line(prev, cur);
         prev = cur;
     }
+}
+
+fn day_sky_palette(day_t: f32) -> ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8), f32) {
+    // 4 keyframes: 0.0 Dawn, 0.25 Daylight, 0.50 Dusk, 0.75 Night
+    let keys: &[((u8, u8, u8), (u8, u8, u8), (u8, u8, u8), f32)] = &[
+        ((106, 138, 186), (238, 178, 138), (252, 224, 184), 0.12), // Dawn
+        (SKY_DEEP, SKY_SOFT, CLOUD_CREAM, 0.0),                     // Daylight
+        ((82, 92, 148), (226, 138, 102), (246, 198, 146), 0.35),   // Dusk
+        ((16, 24, 56), (32, 46, 88), (54, 72, 114), 1.0),          // Night
+    ];
+    let scaled = (day_t.rem_euclid(1.0)) * 4.0;
+    let i0 = (scaled.floor() as usize) % 4;
+    let i1 = (i0 + 1) % 4;
+    let u = scaled.fract();
+    let lerp3 = |a: (u8, u8, u8), b: (u8, u8, u8)| {
+        (
+            (a.0 as f32 + (b.0 as f32 - a.0 as f32) * u) as u8,
+            (a.1 as f32 + (b.1 as f32 - a.1 as f32) * u) as u8,
+            (a.2 as f32 + (b.2 as f32 - a.2 as f32) * u) as u8,
+        )
+    };
+    let k0 = keys[i0];
+    let k1 = keys[i1];
+    (
+        lerp3(k0.0, k1.0),
+        lerp3(k0.1, k1.1),
+        lerp3(k0.2, k1.2),
+        k0.3 + (k1.3 - k0.3) * u,
+    )
 }
 
 fn draw_filled_circle(canvas: &mut Canvas<Window>, cx: f32, cy: f32, r: f32, color: Color) {

@@ -22,7 +22,7 @@
 
 ## 2. File Map
 ```
-Cargo.toml                 # Dependencies: sdl3, evdev, axum, tokio, qrcode, image, serde, rand, local-ip-address
+Cargo.toml                 # Dependencies: sdl3, hecs, evdev, axum, tokio, qrcode, image, serde, rand, local-ip-address
 play.sh                    # Linux launcher: ensures /dev/input/event* access & temporarily pauses/restores keyd
 README.md                  # User-facing build, multi-keyboard, and controls guide
 web/index.html             # Mobile-first Phone Companion UI (embedded via include_str! in src/net.rs)
@@ -35,7 +35,8 @@ src/audio.rs               # Real-time procedural SDL3 AudioCallback<f32> synth
 src/net.rs                 # Embedded Axum HTTP + WebSocket server (:8787, / & /kb) + QR matrix generator + key-release on disconnect
 src/render/mod.rs          # Layered 2D SDL3 renderer (lobby QR cards, arena, pipes, sprites, HUD, overlays)
 src/render/font.rs         # Built-in 5x7 bitmap font renderer (zero external TTF dependency)
-src/sim/mod.rs             # Master GameSim, player actions, riot misfires, phone commands, particles, unit tests
+src/sim/mod.rs             # Master GameSim (hecs::World), tactical keyboard cursors, riot misfires, phone commands, unit tests
+src/sim/ecs.rs             # hecs ECS components (Pos, Vel, Owner, Role, Carry, Health, Task) & autonomous Harvester/Rally/Swarm systems
 src/sim/arena.rs           # 17 nodes, Sluice-Bridges, Iron Gates, collision blocking
 src/sim/pipes.rs           # EpochWheel, TemporalPipe, TemporalCocoon, ActiveUnit, PipeMode, UnitKind
 src/sim/civic.rs           # CivicIndexes, critical lines, PersonalObjective

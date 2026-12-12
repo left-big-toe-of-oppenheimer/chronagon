@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 pub enum AbilityId {
     // --- Branch A: Immediate Visual Upgrades (visible on the main screen!) ---
     GildedConduits,    // Pipes glow gold & flow 35% faster
-    CivicLanterns,     // Floating ivory lanterns orbit your Weaver (+DEM & +HDI passive)
+    SwiftStriders,     // Unlocks faster NPCs (+45% movement & harvesting speed across your swarm!)
+    CivicLanterns,     // Floating ivory lanterns orbit your Foundry (+DEM & +HDI passive)
     TwinWeaveLoom,     // Adds an extra halo; dispatches spawn +1 bonus Courier
     IronBastion,       // Armored brass aura; reduces Stability damage by 40%
 
@@ -52,6 +53,18 @@ pub fn all_abilities() -> Vec<AbilityDef> {
             dem_delta: 3.0,
             hdi_delta: 6.0,
             gci_delta: 2.0,
+        },
+        AbilityDef {
+            id: AbilityId::SwiftStriders,
+            name: "Swift Striders",
+            branch: "Visual Loom",
+            description: "Unlocks faster NPCs! Harvesters, Couriers & Golems move and gather 45% faster.",
+            cost: 38.0,
+            requires: None,
+            visibility: AbilityVisibility::VisualImmediate,
+            dem_delta: 2.0,
+            hdi_delta: 8.0,
+            gci_delta: 3.0,
         },
         AbilityDef {
             id: AbilityId::CivicLanterns,

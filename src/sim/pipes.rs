@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const EPOCH_BEAT_SECS: f32 = 3.5;
+pub const EPOCH_BEAT_SECS: f32 = 7.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PipeMode {
@@ -41,6 +41,7 @@ impl PipeMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitKind {
+    Harvester,   // Autonomous Silk gatherer NPC (cycles Foundry <-> Shrines/Loom)
     Courier,     // Fast, boosts HDI / fulfills deliveries
     IronGolem,   // Heavy brass walker, holds counterweights / damages Warden / pressures shrines
     PulseSpark,  // Pure temporal energy: toggles Bridge-Valves, Gate-Locks, & Anchor Pylons!
@@ -50,14 +51,16 @@ pub enum UnitKind {
 impl UnitKind {
     pub fn next_dispatchable(self) -> Self {
         match self {
+            UnitKind::Harvester => UnitKind::Courier,
             UnitKind::Courier => UnitKind::IronGolem,
             UnitKind::IronGolem => UnitKind::PulseSpark,
-            _ => UnitKind::Courier,
+            _ => UnitKind::Harvester,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            UnitKind::Harvester => "HARVESTER",
             UnitKind::Courier => "COURIER",
             UnitKind::IronGolem => "GOLEM",
             UnitKind::PulseSpark => "PULSE",
@@ -67,6 +70,7 @@ impl UnitKind {
 
     pub fn cost(self) -> f32 {
         match self {
+            UnitKind::Harvester => 12.0,
             UnitKind::Courier => 8.0,
             UnitKind::IronGolem => 16.0,
             UnitKind::PulseSpark => 6.0,
@@ -76,6 +80,7 @@ impl UnitKind {
 
     pub fn speed(self) -> f32 {
         match self {
+            UnitKind::Harvester => 0.28,
             UnitKind::Courier => 0.34,
             UnitKind::IronGolem => 0.19,
             UnitKind::PulseSpark => 0.56,
@@ -104,26 +109,6 @@ pub struct TemporalCocoon {
     pub owner: usize,
     pub kind: UnitKind,
     pub release_beat: u64,
-}
-
-/// An active unit moving along a Temporal Pipe (or flying free as a Sky-Lantern)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ActiveUnit {
-    pub id: u32,
-    pub owner: usize,
-    pub kind: UnitKind,
-    pub pipe_id: Option<u32>,
-    pub from_node: usize,
-    pub to_node: usize,
-    /// 0.0..=1.0 progress along the pipe
-    pub progress: f32,
-    /// World coordinates (computed every tick for rendering & collisions)
-    pub x: f32,
-    pub y: f32,
-    /// Free-flying target (used by Sky-Lantern Fireworks)
-    pub target_x: f32,
-    pub target_y: f32,
-    pub speed_mult: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -160,16 +145,25 @@ impl EpochWheel {
         (self.beat_index % 4) as usize
     }
 
+    pub fn day_number(&self) -> u64 {
+        (self.beat_index / 4) + 1
+    }
+
     pub fn phase_name(&self) -> &'static str {
         match self.phase() {
             0 => "DAWN",
-            1 => "ZENITH",
+            1 => "DAYLIGHT",
             2 => "DUSK",
-            _ => "ECLIPSE",
+            _ => "NIGHT",
         }
     }
 
     pub fn beat_fraction(&self) -> f32 {
         (self.beat_timer / EPOCH_BEAT_SECS).clamp(0.0, 1.0)
+    }
+
+    /// Continuous 0.0..1.0 cycle progress across the full 4-phase day (0.0=Dawn, 0.25=Day, 0.5=Dusk, 0.75=Night)
+    pub fn day_cycle_t(&self) -> f32 {
+        ((self.phase() as f32) + self.beat_fraction()) / 4.0
     }
 }

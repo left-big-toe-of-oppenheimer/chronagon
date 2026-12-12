@@ -55,11 +55,28 @@ pub struct IronGate {
     pub anim: f32, // 0.0 closed (blocks), 1.0 open (passable)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResourceKind {
+    Tree,
+    Stone,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourceSpot {
+    pub id: usize,
+    pub kind: ResourceKind,
+    pub x: f32,
+    pub y: f32,
+    pub amount: f32,
+    pub max_amount: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Arena {
     pub nodes: Vec<ArenaNode>,
     pub bridges: Vec<SluiceBridge>,
     pub gates: Vec<IronGate>,
+    pub resources: Vec<ResourceSpot>,
 }
 
 impl Arena {
@@ -307,10 +324,57 @@ impl Arena {
             },
         ];
 
+        // Natural groves of Ancient Trees & Stone Outcrops near all 4 Foundries and central approaches
+        let raw_spots: &[(ResourceKind, f32, f32)] = &[
+            // NW sector (near P1 Foundry 240,250)
+            (ResourceKind::Tree, 155.0, 210.0),
+            (ResourceKind::Tree, 170.0, 330.0),
+            (ResourceKind::Tree, 335.0, 200.0),
+            (ResourceKind::Stone, 355.0, 315.0),
+            (ResourceKind::Stone, 260.0, 390.0),
+            // NE sector (near P2 Foundry 1680,250)
+            (ResourceKind::Tree, 1765.0, 210.0),
+            (ResourceKind::Tree, 1750.0, 330.0),
+            (ResourceKind::Tree, 1585.0, 200.0),
+            (ResourceKind::Stone, 1565.0, 315.0),
+            (ResourceKind::Stone, 1660.0, 390.0),
+            // SW sector (near P3 Foundry 240,850)
+            (ResourceKind::Tree, 155.0, 890.0),
+            (ResourceKind::Tree, 170.0, 770.0),
+            (ResourceKind::Tree, 335.0, 900.0),
+            (ResourceKind::Stone, 355.0, 785.0),
+            (ResourceKind::Stone, 260.0, 710.0),
+            // SE sector (near P4 Foundry 1680,850)
+            (ResourceKind::Tree, 1765.0, 890.0),
+            (ResourceKind::Tree, 1750.0, 770.0),
+            (ResourceKind::Tree, 1585.0, 900.0),
+            (ResourceKind::Stone, 1565.0, 785.0),
+            (ResourceKind::Stone, 1660.0, 710.0),
+            // Inner courtyard groves
+            (ResourceKind::Tree, 760.0, 460.0),
+            (ResourceKind::Tree, 1160.0, 640.0),
+            (ResourceKind::Stone, 1160.0, 460.0),
+            (ResourceKind::Stone, 760.0, 640.0),
+        ];
+
+        let resources: Vec<ResourceSpot> = raw_spots
+            .iter()
+            .enumerate()
+            .map(|(id, &(kind, x, y))| ResourceSpot {
+                id,
+                kind,
+                x,
+                y,
+                amount: 100.0,
+                max_amount: 100.0,
+            })
+            .collect();
+
         Self {
             nodes,
             bridges,
             gates,
+            resources,
         }
     }
 
@@ -325,6 +389,14 @@ impl Arena {
         for g in &mut self.gates {
             let target = if g.open { 1.0 } else { 0.0 };
             g.anim += (target - g.anim) * (dt * 7.0).min(1.0);
+        }
+        // Trees & stone outcrops gently regrow over time as days pass!
+        for r in &mut self.resources {
+            let rate = match r.kind {
+                ResourceKind::Tree => 2.2,
+                ResourceKind::Stone => 1.5,
+            };
+            r.amount = (r.amount + rate * dt).min(r.max_amount);
         }
     }
 
